@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:math';
-import 'package:crypto/crypto.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -28,8 +25,6 @@ Future<void> main() async {WidgetsFlutterBinding.ensureInitialized();await Fireb
 class DB extends ChangeNotifier {
  DB._();static final i=DB._();Database? db;String lang='ar',currency='SDG';List<Map<String,Object?>> products=[],sales=[],users=[];Map<int,int> cart={};Map<String,Object?>? currentUser;
  bool get isManager=>currentUser?['role']=='manager';
- String _digest(String salt,String pin)=>sha256.convert(utf8.encode(salt+':'+pin)).toString();
- String _newSalt()=>List.generate(16,(_)=>Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
  String t(int n)=>words[lang]![n];
  Future<void> init() async {
   db=await openDatabase(p.join(await getDatabasesPath(),'cashier.db'),version:3,onCreate:(d,v) async {
