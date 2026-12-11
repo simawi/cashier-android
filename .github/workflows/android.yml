@@ -53,6 +53,24 @@ jobs:
           sed -i 's#android:label="cashier"#android:label="CASHIER"#' android/app/src/main/AndroidManifest.xml
           sed -i 's#android:icon="@[^"]*"#android:icon="@mipmap/ic_launcher"#' android/app/src/main/AndroidManifest.xml
           sed -i 's#android:roundIcon="@[^"]*"#android:roundIcon="@mipmap/ic_launcher_round"#' android/app/src/main/AndroidManifest.xml
+      - name: Configure Firebase email-link app links
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          block = '''            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="cashier-mz.firebaseapp.com" android:pathPrefix="/__/auth/links" />
+            </intent-filter>
+          '''
+          if 'cashier-mz.firebaseapp.com' not in s:
+              s = s.replace('        </activity>', block + '        </activity>', 1)
+              p.write_text(s)
+          PY
       - name: Get dependencies
         run: flutter pub get
       - name: Remove generated template test
