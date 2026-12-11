@@ -29,6 +29,8 @@ jobs:
           cp android/google-services.json android/app/google-services.json
           sed -i '/^plugins {/a\\    id("com.google.gms.google-services") version "4.4.2" apply false' android/settings.gradle.kts
           sed -i '/^plugins {/a\\    id("com.google.gms.google-services")' android/app/build.gradle.kts
+      - name: Install image tools
+        run: sudo apt-get update && sudo apt-get install -y imagemagick librsvg2-bin
       - name: Apply CASHIER branding and new app icon
         shell: bash
         run: |
