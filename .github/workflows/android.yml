@@ -23,6 +23,12 @@ jobs:
           channel: stable
       - name: Generate Android project
         run: flutter create --platforms=android --org com.mz --project-name cashier .
+      - name: Configure Firebase for Android
+        shell: bash
+        run: |
+          cp android/google-services.json android/app/google-services.json
+          sed -i '/^plugins {/a\\    id("com.google.gms.google-services") version "4.4.2" apply false' android/settings.gradle.kts
+          sed -i '/^plugins {/a\\    id("com.google.gms.google-services")' android/app/build.gradle.kts
       - name: Apply CASHIER branding
         shell: bash
         run: |
