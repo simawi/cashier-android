@@ -29,22 +29,30 @@ jobs:
           cp android/google-services.json android/app/google-services.json
           sed -i '/^plugins {/a\\    id("com.google.gms.google-services") version "4.4.2" apply false' android/settings.gradle.kts
           sed -i '/^plugins {/a\\    id("com.google.gms.google-services")' android/app/build.gradle.kts
-      - name: Apply CASHIER branding
+      - name: Apply CASHIER branding and new app icon
         shell: bash
         run: |
-          mkdir -p android/app/src/main/res/drawable
-          cat > android/app/src/main/res/drawable/ic_launcher_mz.xml <<'EOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp" android:height="108dp"
-              android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#10243D" android:pathData="M0,0h108v108h-108z"/>
-              <path android:fillColor="#10B8B0" android:pathData="M18,27h9l9,38h43l11,-28h-55l-2,-8h68l-16,44h-55z"/>
-              <path android:fillColor="#FFFFFF" android:pathData="M39,45h43v6h-43zM42,56h36v5h-36z"/>
-              <path android:fillColor="#10B8B0" android:pathData="M42,75a6,6 0,1 0,12 0a6,6 0,1 0,-12 0M72,75a6,6 0,1 0,12 0a6,6 0,1 0,-12 0"/>
-          </vector>
+          RES="android/app/src/main/res"
+          mkdir -p "$RES/drawable-nodpi" "$RES/mipmap-anydpi-v26"
+          for spec in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
+            set -- $spec
+            density="$1"
+            size="$2"
+            mkdir -p "$RES/mipmap-$density"
+            convert assets/cashier_app_icon.svg -resize "${size}x${size}" "$RES/mipmap-$density/ic_launcher.png"
+            cp "$RES/mipmap-$density/ic_launcher.png" "$RES/mipmap-$density/ic_launcher_round.png"
+          done
+          convert assets/cashier_app_icon.svg -resize 432x432 -gravity center -background none -extent 512x512 "$RES/drawable-nodpi/ic_launcher_foreground.png"
+          cat > "$RES/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@android:color/black"/>
+              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+          </adaptive-icon>
           EOF
+          cp "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
           sed -i 's#android:label="cashier"#android:label="CASHIER"#' android/app/src/main/AndroidManifest.xml
-          sed -i 's#android:icon="@mipmap/ic_launcher"#android:icon="@drawable/ic_launcher_mz"#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:icon="@[^"]*"#android:icon="@mipmap/ic_launcher"#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:roundIcon="@[^"]*"#android:roundIcon="@mipmap/ic_launcher_round"#' android/app/src/main/AndroidManifest.xml
       - name: Get dependencies
         run: flutter pub get
       - name: Remove generated template test
