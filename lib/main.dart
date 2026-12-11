@@ -130,7 +130,7 @@ class _AccessScreenState extends State<AccessScreen>{
  void message(String value){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(value)));}
  Future<void> submit() async {
   final address=email.text.trim().toLowerCase(),pass=password.text,ar=DB.i.lang=='ar';
-  if(!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(address)){message(ar?'أدخل بريداً إلكترونياً صحيحاً.':'Enter a valid email address.');return;}
+  if(!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)){message(ar?'أدخل بريداً إلكترونياً صحيحاً.':'Enter a valid email address.');return;}
   if(pass.length<6){message(ar?'كلمة المرور يجب أن تكون 6 أحرف على الأقل.':'Password must be at least 6 characters.');return;}
   if(register&&DB.i.users.isEmpty&&name.text.trim().isEmpty){message(ar?'أدخل اسم المدير.':'Enter the manager name.');return;}
   setState(()=>busy=true);
@@ -153,7 +153,7 @@ class _AccessScreenState extends State<AccessScreen>{
  }
  Future<void> resetPassword() async {
   final address=email.text.trim().toLowerCase(),ar=DB.i.lang=='ar';
-  if(!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(address)){message(ar?'أدخل بريدك الإلكتروني أولاً لإرسال رابط إعادة تعيين كلمة المرور.':'Enter your email first.');return;}
+  if(!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)){message(ar?'أدخل بريدك الإلكتروني أولاً لإرسال رابط إعادة تعيين كلمة المرور.':'Enter your email first.');return;}
   setState(()=>busy=true);
   try{await FirebaseAuth.instance.sendPasswordResetEmail(email:address);message(ar?'إذا كان البريد مسجلاً، فسيصلك رابط إعادة تعيين كلمة المرور.':'If the email is registered, a password reset link will be sent.');}
   on FirebaseAuthException catch(e){message(_authError(e.code));}
@@ -316,7 +316,7 @@ Future<void> staffDialog(BuildContext context) async {
   content:Form(key:key,child:Column(mainAxisSize:MainAxisSize.min,children:[
    TextFormField(controller:name,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم الموظف':'Employee name'),validator:(v)=>v==null||v.trim().isEmpty?'Required':null),
    const SizedBox(height:10),
-   TextFormField(controller:email,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:s.lang=='ar'?'البريد الإلكتروني للموظف':'Employee email'),validator:(v)=>v==null||!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(v.trim())?'Enter a valid email':null)
+   TextFormField(controller:email,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:s.lang=='ar'?'البريد الإلكتروني للموظف':'Employee email'),validator:(v)=>v==null||!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())?'Enter a valid email':null)
   ])),
   actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{
    if(!key.currentState!.validate())return;
