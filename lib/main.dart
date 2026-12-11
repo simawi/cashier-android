@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
@@ -18,7 +19,7 @@ const words={
 'tr':['Genel Bakış','Satış Noktası','Ürünler','Raporlar','Ayarlar','Bugünkü satış','Sepet','Toplam','Satışı tamamla','Ürün ekle','Ürün adı','SDG fiyatı','Stok','Kaydet','İptal','Henüz ürün yok','Satış geçmişi','Dil','Para birimi','Hakkında','Satış kaydedildi','Henüz satış yok','MZ tarafından geliştirildi']
 };
 
-Future<void> main() async {WidgetsFlutterBinding.ensureInitialized();await DB.i.init();runApp(const CashierApp());}
+Future<void> main() async {WidgetsFlutterBinding.ensureInitialized();await Firebase.initializeApp(options: const FirebaseOptions(apiKey:'AIzaSyAQqzHuYdPKZ9KDGTQVBaccEKUdZiIl6I0',appId:'1:327885690887:android:5c1e900a275830c699f2a2',messagingSenderId:'327885690887',projectId:'cashier-mz',storageBucket:'cashier-mz.firebasestorage.app'));await DB.i.init();runApp(const CashierApp());}
 class DB extends ChangeNotifier {
  DB._();static final i=DB._();Database? db;String lang='ar',currency='SDG';List<Map<String,Object?>> products=[],sales=[],users=[];Map<int,int> cart={};Map<String,Object?>? currentUser;
  bool get isManager=>currentUser?['role']=='manager';
