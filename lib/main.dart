@@ -67,7 +67,7 @@ Future<void> addStaff(String name,String email) async {
   await db!.insert('users',{'name':name.trim(),'username':normalized,'email':normalized,'role':'employee','pin_hash':'','active':1});
   await refreshUsers();
 }
- void logout(){currentUser=null;cart.clear();notifyListeners();}
+ void logout(){unawaited(FirebaseAuth.instance.signOut());currentUser=null;cart.clear();notifyListeners();}
  Future<void> setUserActive(int id,bool active) async {await db!.update('users',{'active':active?1:0},where:'id=? AND role=?',whereArgs:[id,'employee']);await refreshUsers();}
  Future<void> refresh() async {products=await db!.query('products',orderBy:'name COLLATE NOCASE');sales=await db!.query('sales',orderBy:'id DESC');notifyListeners();}
  Future<void> set(String k,String v) async {await db!.insert('prefs',{'k':k,'v':v},conflictAlgorithm:ConflictAlgorithm.replace);if(k=='lang')lang=v;if(k=='currency')currency=v;notifyListeners();}
@@ -327,7 +327,7 @@ class SettingsScreen extends StatelessWidget {
    ]),
    _section(s.lang=='ar'?'فريق العمل':'Team management',[
     ListTile(leading:_icon(Icons.person_add_alt_1),title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),subtitle:Text(s.lang=='ar'?'إضافة بريد الموظف وإرسال رابط الدخول':'Add employee email and send a sign-in link'),trailing:const Icon(Icons.add_circle_outline,color:teal),onTap:()=>staffDialog(context)),
-    ...s.users.where((u)=>u['role']=='employee').map((u)=>ListTile(leading:_icon(Icons.badge_outlined),title:Text(u['name'] as String),subtitle:Text('@'+(u['username'] as String)),trailing:Switch(value:(u['active'] as int)==1,onChanged:(v)=>s.setUserActive(u['id'] as int,v))))
+    ...s.users.where((u)=>u['role']=='employee').map((u)=>ListTile(leading:_icon(Icons.badge_outlined),title:Text(u['name'] as String),subtitle:Text(u['email'] as String? ?? ''),trailing:Switch(value:(u['active'] as int)==1,onChanged:(v)=>s.setUserActive(u['id'] as int,v))))
    ]),
    _section(s.lang=='ar'?'الحساب الحالي':'Current account',[ListTile(leading:_icon(Icons.account_circle_outlined),title:Text(s.currentUser?['name'] as String? ?? ''),subtitle:Text(s.isManager?(s.lang=='ar'?'مدير':'Manager'):(s.lang=='ar'?'موظف':'Employee')),trailing:TextButton(onPressed:s.logout,child:Text(s.lang=='ar'?'خروج':'Logout')))]),
    _section(s.lang=='ar'?'التطبيق':'Application',[ListTile(leading:_icon(Icons.info_outline),title:Text(s.t(19)),subtitle:const Text('CASHIER by MZ'),trailing:const Icon(Icons.chevron_right),onTap:()=>showAboutDialog(context:context,applicationName:'CASHIER',applicationVersion:'1.0.0',applicationLegalese:'© 2026 MZ'))]),
