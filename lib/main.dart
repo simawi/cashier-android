@@ -30,7 +30,52 @@ class _ShellState extends State<Shell>{int tab=0;@override Widget build(BuildCon
 class Home extends StatelessWidget {const Home({super.key});@override Widget build(BuildContext c){final s=DB.i;return ListView(padding:const EdgeInsets.all(14),children:[Card(color:navy,child:ListTile(leading:const Mark(),title:Text(s.t(0)+' • CASHIER',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)),subtitle:Text(s.t(22),style:const TextStyle(color:teal)))),GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,children:[_metric(s.t(5),s.money(s.today)),_metric(s.t(3),s.sales.length.toString()),_metric(s.t(2),s.products.length.toString()),_metric(s.t(12),s.products.fold<int>(0,(a,x)=>a+(x['stock'] as int))) ]),Text(s.t(16),style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold)),if(s.sales.isEmpty)Text(s.t(21)),...s.sales.take(10).map((x)=>Card(child:ListTile(leading:const Icon(Icons.receipt,color:teal),title:Text('Invoice #'+x['id'].toString()),subtitle:Text(x['created'] as String),trailing:Text(s.money(x['total'] as num,x['currency'] as String))))) ]);}}
 Widget _metric(String a,Object b)=>Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Icon(Icons.insights,color:teal),const Spacer(),Text(b.toString(),style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold)),Text(a)])));
 Future<void> productDialog(BuildContext c,[Map<String,Object?>? x]) async {final s=DB.i;final n=TextEditingController(text:x==null?'':x['name'] as String);final p=TextEditingController(text:x==null?'':x['price'].toString());final q=TextEditingController(text:x==null?'':x['stock'].toString());await showDialog(context:c,builder:(d)=>AlertDialog(title:Text(s.t(10)),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:InputDecoration(labelText:s.t(10))),TextField(controller:p,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:s.t(11))),TextField(controller:q,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:s.t(12)))]),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{final a=double.tryParse(p.text),b=int.tryParse(q.text);if(n.text.trim().isEmpty||a==null||b==null||a<0||b<0)return;await s.save(n.text.trim(),a,b,x?['id'] as int?);if(d.mounted)Navigator.pop(d);},child:Text(s.t(13)))]));}
-class Products extends StatelessWidget {const Products({super.key});@override Widget build(BuildContext c){final s=DB.i;return Padding(padding:const EdgeInsets.all(12),child:Column(children:[Expanded(child:s.products.isEmpty?Center(child:Text(s.t(15))):ListView(children:s.products.map((x)=>Card(child:ListTile(title:Text(x['name'] as String),subtitle:Text(s.money(x['price'] as num,'SDG')+' • '+s.t(12)+': '+x['stock'].toString()),leading:const Icon(Icons.inventory_2,color:teal),trailing:PopupMenuButton<String>(onSelected:(v)async{if(v=='e')await productDialog(c,x);if(v=='d')await s.remove(x['id'] as int);},itemBuilder:(_)=>[PopupMenuItem(value:'e',child:Text(s.t(13))),PopupMenuItem(value:'d',child:Text(s.t(14)))]))).toList())),SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:()=>productDialog(c),icon:const Icon(Icons.add),label:Text(s.t(9))))]));}}
+class Products extends StatelessWidget {
+  const Products({super.key});
+  @override
+  Widget build(BuildContext c) {
+    final s = DB.i;
+    final items = s.products.map<Widget>((x) {
+      return Card(
+        child: ListTile(
+          title: Text(x['name'] as String),
+          subtitle: Text('${s.money(x['price'] as num, 'SDG')} • ${s.t(12)}: ${x['stock']}'),
+          leading: const Icon(Icons.inventory_2, color: teal),
+          trailing: PopupMenuButton<String>(
+            onSelected: (v) async {
+              if (v == 'e') await productDialog(c, x);
+              if (v == 'd') await s.remove(x['id'] as int);
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'e', child: Text(s.t(13))),
+              PopupMenuItem(value: 'd', child: Text(s.t(14))),
+            ],
+          ),
+        ),
+      );
+    }).toList();
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        children: [
+          Expanded(
+            child: items.isEmpty
+                ? Center(child: Text(s.t(15)))
+                : ListView(children: items),
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => productDialog(c),
+              icon: const Icon(Icons.add),
+              label: Text(s.t(9)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 class POS extends StatelessWidget {const POS({super.key});@override Widget build(BuildContext c){final s=DB.i;return Padding(padding:const EdgeInsets.all(10),child:Column(children:[Expanded(child:s.products.isEmpty?Center(child:Text(s.t(15))):GridView.builder(itemCount:s.products.length,gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:2,childAspectRatio:1.5),itemBuilder:(c,i){final x=s.products[i];return Card(child:InkWell(onTap:()=>s.add(x['id'] as int),child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Icon(Icons.shopping_bag,color:teal),const Spacer(),Text(x['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold)),Text(s.money(x['price'] as num,'SDG')),Text(s.t(12)+': '+x['stock'].toString())]))));})),Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(children:[Row(children:[Expanded(child:Text(s.t(6))),Text(s.money(s.total),style:const TextStyle(fontWeight:FontWeight.bold,fontSize:18))]),...s.cart.entries.map((e){final x=s.products.firstWhere((v)=>v['id']==e.key);return Row(children:[Expanded(child:Text(x['name'] as String)),IconButton(onPressed:()=>s.qty(e.key,-1),icon:const Icon(Icons.remove)),Text(e.value.toString()),IconButton(onPressed:()=>s.qty(e.key,1),icon:const Icon(Icons.add))]);}),SizedBox(width:double.infinity,child:FilledButton(onPressed:s.cart.isEmpty?null:()async{final ok=await s.checkout();if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(SnackBar(content:Text(ok?s.t(20):s.t(12))));},child:Text(s.t(8))))])))]));}}
 class Reports extends StatelessWidget {const Reports({super.key});@override Widget build(BuildContext c){final s=DB.i;return ListView(padding:const EdgeInsets.all(12),children:[_metric(s.t(5),s.money(s.today)),Text(s.t(16),style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold)),if(s.sales.isEmpty)Text(s.t(21)),...s.sales.map((x)=>Card(child:ListTile(title:Text('Invoice #'+x['id'].toString()),subtitle:Text(x['created'] as String),trailing:Text(s.money(x['total'] as num,x['currency'] as String)))))]);}}
 class Settings extends StatelessWidget {const Settings({super.key});@override Widget build(BuildContext c){final s=DB.i;return ListView(padding:const EdgeInsets.all(12),children:[Text(s.t(17),style:const TextStyle(fontWeight:FontWeight.bold)),for(final e in {'ar':'العربية','en':'English','fr':'Français','es':'Español','tr':'Türkçe'}.entries)RadioListTile<String>(value:e.key,groupValue:s.lang,title:Text(e.value),onChanged:(v){if(v!=null)s.set('lang',v);}),Text(s.t(18),style:const TextStyle(fontWeight:FontWeight.bold)),for(final x in currencies)RadioListTile<String>(value:x,groupValue:s.currency,title:Text(x),onChanged:(v){if(v!=null)s.set('currency',v);}),Text(s.t(19),style:const TextStyle(fontWeight:FontWeight.bold)),const Card(child:ListTile(leading:Mark(),title:Text('CASHIER by MZ'),subtitle:Text('Version 1.0.0 • © 2026 MZ'))),Text(s.t(22),style:const TextStyle(color:Colors.black54))]);}}
