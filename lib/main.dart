@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'screens/home_screen.dart';
@@ -26,7 +27,7 @@ class CashierApp extends StatelessWidget {
         cardTheme: CardThemeData(elevation: 0, color: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
         fontFamily: 'Arial',
       ),
-      home: const Directionality(textDirection: TextDirection.rtl, child: MainShell()),
+      home: const Directionality(textDirection: ui.TextDirection.rtl, child: MainShell()),
     );
   }
 }
