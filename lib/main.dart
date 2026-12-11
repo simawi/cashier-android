@@ -38,7 +38,7 @@ class DB extends ChangeNotifier {
    await d.execute('CREATE TABLE lines(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,name TEXT,qty INTEGER,total REAL)');
    await d.execute('CREATE TABLE prefs(k TEXT PRIMARY KEY,v TEXT)');
    await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,email TEXT,active INTEGER DEFAULT 1)');
-  },onUpgrade:(d,oldVersion,newVersion) async {if(oldVersion<2){await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,active INTEGER DEFAULT 1)');}});
+  },onUpgrade:(d,oldVersion,newVersion) async {if(oldVersion<2){await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,email TEXT,active INTEGER DEFAULT 1)');}else if(oldVersion<3){await d.execute('ALTER TABLE users ADD COLUMN email TEXT');}});
   for(final x in await db!.query('prefs')){if(x['k']=='lang')lang=x['v'] as String;if(x['k']=='currency')currency=x['v'] as String;}
   await refresh();await refreshUsers();
  }
@@ -67,9 +67,7 @@ Future<void> addStaff(String name,String email) async {
   await db!.insert('users',{'name':name.trim(),'username':normalized,'email':normalized,'role':'employee','pin_hash':'','active':1});
   await refreshUsers();
 }
- Future<bool> login(String username,String pin) async {final rows=await db!.query('users',where:'username=? AND active=1',whereArgs:[username.toLowerCase().trim()],limit:1);if(rows.isEmpty)return false;final parts=(rows.first['pin_hash'] as String).split(':');if(parts.length!=2||_digest(parts[0],pin)!=parts[1])return false;currentUser=rows.first;notifyListeners();return true;}
  void logout(){currentUser=null;cart.clear();notifyListeners();}
- Future<void> addStaff(String name,String username,String pin) async {final salt=_newSalt();await db!.insert('users',{'name':name.trim(),'username':username.toLowerCase().trim(),'role':'employee','pin_hash':salt+':'+_digest(salt,pin),'active':1});await refreshUsers();}
  Future<void> setUserActive(int id,bool active) async {await db!.update('users',{'active':active?1:0},where:'id=? AND role=?',whereArgs:[id,'employee']);await refreshUsers();}
  Future<void> refresh() async {products=await db!.query('products',orderBy:'name COLLATE NOCASE');sales=await db!.query('sales',orderBy:'id DESC');notifyListeners();}
  Future<void> set(String k,String v) async {await db!.insert('prefs',{'k':k,'v':v},conflictAlgorithm:ConflictAlgorithm.replace);if(k=='lang')lang=v;if(k=='currency')currency=v;notifyListeners();}
@@ -111,7 +109,7 @@ class _AuthGateState extends State<AuthGate> {
  final AppLinks _appLinks=AppLinks(); StreamSubscription<Uri>? _linkSub;
  String? _pendingLink; bool _restoring=true;
  @override void initState(){super.initState();_restore();_linkSub=_appLinks.uriLinkStream.listen((uri)=>_receiveLink(uri.toString()));_appLinks.getInitialLink().then((uri){if(uri!=null)_receiveLink(uri.toString());}).catchError((_){ });}
- Future<void> _restore() async {final user=FirebaseAuth.instance.currentUser;if(user?.email!=null){await DB.i.authorizeEmail(user!.email!);}if(mounted)setState(()=>_restoring=false);}
+ Future<void> _restore() async {final user=FirebaseAuth.instance.currentUser;if(user?.email!=null){final allowed=await DB.i.authorizeEmail(user!.email!);if(allowed==null)await FirebaseAuth.instance.signOut();}if(mounted)setState(()=>_restoring=false);}
  Future<void> _receiveLink(String link) async {if(!FirebaseAuth.instance.isSignInWithEmailLink(link))return;final prefs=await SharedPreferences.getInstance();final email=prefs.getString('cashier_pending_email');if(email!=null&&email.isNotEmpty){await _finish(link,email);}else if(mounted){setState(()=>_pendingLink=link);}}
  Future<void> _finish(String link,String email) async {
   try{final credential=await FirebaseAuth.instance.signInWithEmailLink(email:email.trim(),emailLink:link);final allowed=await DB.i.authorizeEmail(credential.user?.email??email);
@@ -328,7 +326,7 @@ class SettingsScreen extends StatelessWidget {
     ListTile(leading:_icon(Icons.currency_exchange),title:Text(s.t(18)),subtitle:Text(s.currency),trailing:const Icon(Icons.chevron_right),onTap:()=>_choose(context,s.lang=='ar'?'اختر العملة':'Choose currency',{for(final c in currencies)c:c},s.currency,(v)=>s.set('currency',v)))
    ]),
    _section(s.lang=='ar'?'فريق العمل':'Team management',[
-    ListTile(leading:_icon(Icons.person_add_alt_1),title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),subtitle:Text(s.lang=='ar'?'إنشاء حساب دخول برمز PIN':'Create an employee login with PIN'),trailing:const Icon(Icons.add_circle_outline,color:teal),onTap:()=>staffDialog(context)),
+    ListTile(leading:_icon(Icons.person_add_alt_1),title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),subtitle:Text(s.lang=='ar'?'إضافة بريد الموظف وإرسال رابط الدخول':'Add employee email and send a sign-in link'),trailing:const Icon(Icons.add_circle_outline,color:teal),onTap:()=>staffDialog(context)),
     ...s.users.where((u)=>u['role']=='employee').map((u)=>ListTile(leading:_icon(Icons.badge_outlined),title:Text(u['name'] as String),subtitle:Text('@'+(u['username'] as String)),trailing:Switch(value:(u['active'] as int)==1,onChanged:(v)=>s.setUserActive(u['id'] as int,v))))
    ]),
    _section(s.lang=='ar'?'الحساب الحالي':'Current account',[ListTile(leading:_icon(Icons.account_circle_outlined),title:Text(s.currentUser?['name'] as String? ?? ''),subtitle:Text(s.isManager?(s.lang=='ar'?'مدير':'Manager'):(s.lang=='ar'?'موظف':'Employee')),trailing:TextButton(onPressed:s.logout,child:Text(s.lang=='ar'?'خروج':'Logout')))]),
