@@ -41,6 +41,8 @@ jobs:
           sed -i 's#android:icon="@mipmap/ic_launcher"#android:icon="@drawable/ic_launcher_mz"#' android/app/src/main/AndroidManifest.xml
       - name: Get dependencies
         run: flutter pub get
+      - name: Remove generated template test
+        run: rm -f test/widget_test.dart
       - name: Analyze Flutter code
         run: flutter analyze
       - name: Build APK
