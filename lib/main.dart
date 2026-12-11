@@ -4,6 +4,10 @@ import 'package:crypto/crypto.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:app_links/app_links.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:async';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
@@ -28,18 +32,41 @@ class DB extends ChangeNotifier {
  String _newSalt()=>List.generate(16,(_)=>Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
  String t(int n)=>words[lang]![n];
  Future<void> init() async {
-  db=await openDatabase(p.join(await getDatabasesPath(),'cashier.db'),version:2,onCreate:(d,v) async {
+  db=await openDatabase(p.join(await getDatabasesPath(),'cashier.db'),version:3,onCreate:(d,v) async {
    await d.execute('CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,price REAL,stock INTEGER)');
    await d.execute('CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT,total REAL,currency TEXT,created TEXT)');
    await d.execute('CREATE TABLE lines(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,name TEXT,qty INTEGER,total REAL)');
    await d.execute('CREATE TABLE prefs(k TEXT PRIMARY KEY,v TEXT)');
-   await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,active INTEGER DEFAULT 1)');
+   await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,email TEXT,active INTEGER DEFAULT 1)');
   },onUpgrade:(d,oldVersion,newVersion) async {if(oldVersion<2){await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,active INTEGER DEFAULT 1)');}});
   for(final x in await db!.query('prefs')){if(x['k']=='lang')lang=x['v'] as String;if(x['k']=='currency')currency=x['v'] as String;}
   await refresh();await refreshUsers();
  }
  Future<void> refreshUsers() async {users=await db!.query('users',orderBy:'name COLLATE NOCASE');notifyListeners();}
- Future<void> createManager(String name,String username,String pin) async {final salt=_newSalt();await db!.insert('users',{'name':name,'username':username.toLowerCase().trim(),'role':'manager','pin_hash':salt+':'+_digest(salt,pin),'active':1});await refreshUsers();await login(username,pin);}
+ Future<Map<String,Object?>?> authorizeEmail(String email) async {
+  final normalized=email.trim().toLowerCase();
+  final matches=await db!.query('users',where:'email=? AND active=1',whereArgs:[normalized],limit:1);
+  if(matches.isNotEmpty){currentUser=matches.first;await refreshUsers();notifyListeners();return currentUser;}
+  final all=await db!.query('users',orderBy:'id');
+  if(all.isEmpty){
+    final id=await db!.insert('users',{'name':normalized,'username':normalized,'email':normalized,'role':'manager','pin_hash':'','active':1});
+    final row=await db!.query('users',where:'id=?',whereArgs:[id],limit:1);
+    currentUser=row.first;await refreshUsers();notifyListeners();return currentUser;
+  }
+  final hasEmail=all.any((u)=>(u['email'] as String?)?.isNotEmpty==true);
+  final legacyManager=all.where((u)=>u['role']=='manager'&&(u['email'] as String?)==null).toList();
+  if(!hasEmail&&legacyManager.isNotEmpty){
+    await db!.update('users',{'email':normalized,'username':normalized,'name':normalized},where:'id=?',whereArgs:[legacyManager.first['id']]);
+    final row=await db!.query('users',where:'id=?',whereArgs:[legacyManager.first['id']],limit:1);
+    currentUser=row.first;await refreshUsers();notifyListeners();return currentUser;
+  }
+  return null;
+}
+Future<void> addStaff(String name,String email) async {
+  final normalized=email.toLowerCase().trim();
+  await db!.insert('users',{'name':name.trim(),'username':normalized,'email':normalized,'role':'employee','pin_hash':'','active':1});
+  await refreshUsers();
+}
  Future<bool> login(String username,String pin) async {final rows=await db!.query('users',where:'username=? AND active=1',whereArgs:[username.toLowerCase().trim()],limit:1);if(rows.isEmpty)return false;final parts=(rows.first['pin_hash'] as String).split(':');if(parts.length!=2||_digest(parts[0],pin)!=parts[1])return false;currentUser=rows.first;notifyListeners();return true;}
  void logout(){currentUser=null;cart.clear();notifyListeners();}
  Future<void> addStaff(String name,String username,String pin) async {final salt=_newSalt();await db!.insert('users',{'name':name.trim(),'username':username.toLowerCase().trim(),'role':'employee','pin_hash':salt+':'+_digest(salt,pin),'active':1});await refreshUsers();}
@@ -79,11 +106,58 @@ class CashierApp extends StatelessWidget {
    home:Directionality(textDirection:s.lang=='ar'?ui.TextDirection.rtl:ui.TextDirection.ltr,child:const AuthGate()));
  });
 }
-class AuthGate extends StatelessWidget {const AuthGate({super.key});@override Widget build(BuildContext context){final s=DB.i;if(s.users.isEmpty)return const AccessScreen(setup:true);if(s.currentUser==null)return const AccessScreen(setup:false);return const MainShell();}}
-class AccessScreen extends StatefulWidget {final bool setup;const AccessScreen({super.key,required this.setup});@override State<AccessScreen> createState()=>_AccessScreenState();}
-class _AccessScreenState extends State<AccessScreen>{final name=TextEditingController(),username=TextEditingController(),pin=TextEditingController();bool busy=false,obscure=true;@override void dispose(){name.dispose();username.dispose();pin.dispose();super.dispose();}
- Future<void> submit() async {final s=DB.i;final user=username.text.trim().toLowerCase();if(user.isEmpty||pin.text.length<4||(widget.setup&&name.text.trim().isEmpty)){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'أكمل البيانات واجعل PIN أربعة أرقام على الأقل':'Complete all fields; PIN must be at least 4 characters')));return;}setState(()=>busy=true);try{if(widget.setup){final existing=await s.db!.query('users',where:'username=?',whereArgs:[user],limit:1);if(existing.isNotEmpty){final ok=await s.login(user,pin.text);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'اسم المستخدم موجود بالفعل، لكن رمز PIN غير صحيح':'Username already exists, but the PIN is incorrect')));}else{await s.createManager(name.text.trim(),user,pin.text);}}else{final ok=await s.login(user,pin.text);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'اسم المستخدم أو PIN غير صحيح':'Incorrect username or PIN')));}}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'تعذر إنشاء الحساب: تحقق من البيانات وحاول مجدداً':'Could not create account. Check the details and try again')));}if(mounted)setState(()=>busy=false);}
- @override Widget build(BuildContext context){final s=DB.i;final ar=s.lang=='ar';return Scaffold(body:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[const SizedBox(height:28),const Center(child:BrandMark()),const SizedBox(height:20),const Center(child:Text('CASHIER',style:TextStyle(fontSize:27,fontWeight:FontWeight.w900,letterSpacing:2,color:navy))),const Center(child:Text('BY MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,letterSpacing:3))),const SizedBox(height:34),Text(widget.setup?(ar?'إنشاء حساب المدير':'Create manager account'):(ar?'تسجيل الدخول':'Sign in'),textAlign:TextAlign.center,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:ink)),const SizedBox(height:8),Text(widget.setup?(ar?'أنشئ حساب المدير الرئيسي للمتجر':'Set up the store owner account'):(ar?'أدخل بيانات حسابك للمتابعة':'Enter your account credentials to continue'),textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:12)),const SizedBox(height:26),if(widget.setup)TextField(controller:name,decoration:InputDecoration(labelText:ar?'اسم المدير':'Manager name',prefixIcon:const Icon(Icons.person_outline))),if(widget.setup)const SizedBox(height:12),TextField(controller:username,decoration:InputDecoration(labelText:ar?'اسم المستخدم':'Username',prefixIcon:const Icon(Icons.account_circle_outlined))),const SizedBox(height:12),TextField(controller:pin,obscureText:obscure,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:ar?'رمز PIN':'PIN',prefixIcon:const Icon(Icons.lock_outline),suffixIcon:IconButton(onPressed:()=>setState(()=>obscure=!obscure),icon:Icon(obscure?Icons.visibility_outlined:Icons.visibility_off_outlined)))),const SizedBox(height:20),FilledButton(onPressed:busy?null:submit,style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(52),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),child:Text(busy?(ar?'يرجى الانتظار...':'Please wait...'):(widget.setup?(ar?'إنشاء الحساب':'Create account'):(ar?'دخول':'Sign in')))),if(!widget.setup)Padding(padding:const EdgeInsets.only(top:18),child:Text(ar?'إذا كنت موظفاً استخدم اسم المستخدم ورمز PIN المخصصين لك.':'Employees should use their assigned username and PIN.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11)))])))));}}
+class AuthGate extends StatefulWidget {const AuthGate({super.key});@override State<AuthGate> createState()=>_AuthGateState();}
+class _AuthGateState extends State<AuthGate> {
+ final AppLinks _appLinks=AppLinks(); StreamSubscription<Uri>? _linkSub;
+ String? _pendingLink; bool _restoring=true;
+ @override void initState(){super.initState();_restore();_linkSub=_appLinks.uriLinkStream.listen((uri)=>_receiveLink(uri.toString()));_appLinks.getInitialLink().then((uri){if(uri!=null)_receiveLink(uri.toString());}).catchError((_){ });}
+ Future<void> _restore() async {final user=FirebaseAuth.instance.currentUser;if(user?.email!=null){await DB.i.authorizeEmail(user!.email!);}if(mounted)setState(()=>_restoring=false);}
+ Future<void> _receiveLink(String link) async {if(!FirebaseAuth.instance.isSignInWithEmailLink(link))return;final prefs=await SharedPreferences.getInstance();final email=prefs.getString('cashier_pending_email');if(email!=null&&email.isNotEmpty){await _finish(link,email);}else if(mounted){setState(()=>_pendingLink=link);}}
+ Future<void> _finish(String link,String email) async {
+  try{final credential=await FirebaseAuth.instance.signInWithEmailLink(email:email.trim(),emailLink:link);final allowed=await DB.i.authorizeEmail(credential.user?.email??email);
+   if(allowed==null){await FirebaseAuth.instance.signOut();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('هذا البريد غير مسجل ضمن فريق المتجر. اطلب من المدير إضافته أولاً.')));}
+   else{final prefs=await SharedPreferences.getInstance();await prefs.remove('cashier_pending_email');}
+  }on FirebaseAuthException catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_authError(e.code))));}
+  if(mounted)setState(()=>_pendingLink=null);
+ }
+ @override void dispose(){_linkSub?.cancel();super.dispose();}
+ @override Widget build(BuildContext context){if(_restoring)return const Scaffold(body:Center(child:CircularProgressIndicator()));if(DB.i.currentUser!=null)return const MainShell();return AccessScreen(pendingLink:_pendingLink,onCompleteLink:_finish);}
+}
+String _authError(String code){switch(code){case 'invalid-email':return 'البريد الإلكتروني غير صحيح.';case 'user-disabled':return 'هذا الحساب معطّل.';case 'expired-action-code':return 'انتهت صلاحية رابط الدخول. اطلب رابطاً جديداً.';case 'invalid-action-code':return 'رابط الدخول غير صالح أو تم استخدامه مسبقاً.';case 'too-many-requests':return 'محاولات كثيرة. حاول لاحقاً.';case 'network-request-failed':return 'تحقق من اتصال الإنترنت وحاول مجدداً.';default:return 'تعذر تسجيل الدخول. ($code)';}}
+class AccessScreen extends StatefulWidget {
+ final String? pendingLink; final Future<void> Function(String,String)? onCompleteLink;
+ const AccessScreen({super.key,this.pendingLink,this.onCompleteLink});
+ @override State<AccessScreen> createState()=>_AccessScreenState();
+}
+class _AccessScreenState extends State<AccessScreen>{
+ final email=TextEditingController();bool busy=false,sent=false;
+ @override void dispose(){email.dispose();super.dispose();}
+ Future<void> submit() async {
+  final address=email.text.trim().toLowerCase();
+  if(!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل بريداً إلكترونياً صحيحاً.')));return;}
+  setState(()=>busy=true);
+  try{
+   if(widget.pendingLink!=null){await widget.onCompleteLink!(widget.pendingLink!,address);}
+   else{
+    final settings=ActionCodeSettings(url:'https://cashier-mz.firebaseapp.com/finishSignIn',handleCodeInApp:true,androidPackageName:'com.mz.cashier',androidInstallApp:true);
+    await FirebaseAuth.instance.sendSignInLinkToEmail(email:address,actionCodeSettings:settings);
+    final prefs=await SharedPreferences.getInstance();await prefs.setString('cashier_pending_email',address);
+    if(mounted){setState(()=>sent=true);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أرسلنا رابط تسجيل الدخول إلى بريدك الإلكتروني. افتح الرسالة على هذا الجهاز.')));}
+   }
+  }on FirebaseAuthException catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_authError(e.code))));}
+  catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إكمال العملية: $e')));}
+  if(mounted)setState(()=>busy=false);
+ }
+ @override Widget build(BuildContext context){final ar=DB.i.lang=='ar';return Scaffold(body:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+  const SizedBox(height:28),const Center(child:BrandMark()),const SizedBox(height:20),const Center(child:Text('CASHIER',style:TextStyle(fontSize:27,fontWeight:FontWeight.w900,letterSpacing:2,color:navy))),const Center(child:Text('BY MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,letterSpacing:3))),
+  const SizedBox(height:34),Text(widget.pendingLink!=null?(ar?'تأكيد تسجيل الدخول':'Complete sign in'):(ar?'تسجيل الدخول بالبريد الإلكتروني':'Sign in with email'),textAlign:TextAlign.center,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:ink)),
+  const SizedBox(height:8),Text(sent?(ar?'تم إرسال الرابط. افتح بريدك الإلكتروني واضغط عليه للعودة إلى التطبيق.':'Link sent. Open your email and tap it to return to the app.'):(ar?'أدخل بريدك الإلكتروني وسنرسل لك رابط دخول آمن دون كلمة مرور.':'Enter your email and we will send you a secure passwordless sign-in link.'),textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:12)),
+  const SizedBox(height:26),TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:InputDecoration(labelText:ar?'البريد الإلكتروني':'Email address',prefixIcon:const Icon(Icons.email_outlined))),
+  const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:submit,style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(52),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),icon:busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):Icon(widget.pendingLink!=null?Icons.verified_user_outlined:Icons.mark_email_read_outlined),label:Text(busy?(ar?'يرجى الانتظار...':'Please wait...'):(widget.pendingLink!=null?(ar?'تأكيد الدخول':'Complete sign in'):(ar?'إرسال رابط الدخول':'Send sign-in link')))),
+  if(sent)Padding(padding:const EdgeInsets.only(top:16),child:Text(ar?'إذا فتحت الرابط على جهاز آخر، ارجع لهذا التطبيق وأدخل نفس البريد لإكمال الدخول.':'If you open the link on another device, return here and enter the same email to complete sign-in.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11))),
+  const SizedBox(height:28),Text(ar?'تسجيل الدخول متاح فقط للبريد الذي أضافه مدير المتجر.':'Only email addresses added by the store manager can sign in.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11))
+ ])))));}
+}
 
 class BrandMark extends StatelessWidget {const BrandMark({super.key});@override Widget build(BuildContext context)=>Container(width:44,height:44,decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(14)),child:const Icon(Icons.shopping_bag_rounded,color:teal,size:24));}
 class MainShell extends StatefulWidget {const MainShell({super.key});@override State<MainShell> createState()=>_MainShellState();}
@@ -211,7 +285,24 @@ Future<void> productDialog(BuildContext context,[Map<String,Object?>? x])async{
   actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{if(!key.currentState!.validate())return;await s.save(name.text.trim(),double.parse(price.text),int.parse(stock.text),x==null?null:x['id'] as int);if(d.mounted)Navigator.pop(d);},child:Text(s.t(13)))]
  ));
 }
-Future<void> staffDialog(BuildContext context) async {final s=DB.i;final name=TextEditingController(),username=TextEditingController(),pin=TextEditingController();final key=GlobalKey<FormState>();await showDialog(context:context,builder:(d)=>AlertDialog(title:Text(s.lang=='ar'?'إضافة موظف جديد':'Add employee'),content:Form(key:key,child:Column(mainAxisSize:MainAxisSize.min,children:[TextFormField(controller:name,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم الموظف':'Employee name'),validator:(v)=>v==null||v.trim().isEmpty?'Required':null),const SizedBox(height:10),TextFormField(controller:username,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم المستخدم':'Username'),validator:(v)=>v==null||v.trim().length<3?'Min 3 characters':null),const SizedBox(height:10),TextFormField(controller:pin,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:'PIN'),validator:(v)=>v==null||v.length<4?'Min 4 digits':null)])),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{if(!key.currentState!.validate())return;try{await s.addStaff(name.text,username.text,pin.text);if(d.mounted)Navigator.pop(d);}catch(_){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'اسم المستخدم موجود مسبقاً':'Username already exists')));}},child:Text(s.t(13)))]));name.dispose();username.dispose();pin.dispose();}
+Future<void> staffDialog(BuildContext context) async {
+ final s=DB.i;final name=TextEditingController(),email=TextEditingController();final key=GlobalKey<FormState>();
+ await showDialog(context:context,builder:(d)=>AlertDialog(
+  title:Text(s.lang=='ar'?'إضافة موظف بالبريد الإلكتروني':'Add employee by email'),
+  content:Form(key:key,child:Column(mainAxisSize:MainAxisSize.min,children:[
+   TextFormField(controller:name,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم الموظف':'Employee name'),validator:(v)=>v==null||v.trim().isEmpty?'Required':null),
+   const SizedBox(height:10),
+   TextFormField(controller:email,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:s.lang=='ar'?'البريد الإلكتروني للموظف':'Employee email'),validator:(v)=>v==null||!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())?'Enter a valid email':null)
+  ])),
+  actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{
+   if(!key.currentState!.validate())return;final address=email.text.trim().toLowerCase();
+   try{await s.addStaff(name.text,address);final settings=ActionCodeSettings(url:'https://cashier-mz.firebaseapp.com/finishSignIn',handleCodeInApp:true,androidPackageName:'com.mz.cashier',androidInstallApp:true);await FirebaseAuth.instance.sendSignInLinkToEmail(email:address,actionCodeSettings:settings);
+    if(d.mounted){Navigator.pop(d);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'تمت إضافة الموظف وإرسال رابط الدخول إلى بريده.':'Employee added and sign-in link sent.')));}
+   }on FirebaseAuthException catch(e){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_authError(e.code))));}
+   catch(e){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إضافة الموظف: $e')));}
+  },child:Text(s.lang=='ar'?'إضافة وإرسال الرابط':'Add & send link'))]));
+ name.dispose();email.dispose();
+}
 
 class ReportsScreen extends StatelessWidget {
  const ReportsScreen({super.key});
