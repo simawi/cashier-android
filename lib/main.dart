@@ -42,21 +42,22 @@ class DB extends ChangeNotifier {
  Future<Map<String,Object?>?> authorizeEmail(String email) async {
   final normalized=email.trim().toLowerCase();
   final matches=await db!.query('users',where:'email=? AND active=1',whereArgs:[normalized],limit:1);
-  if(matches.isNotEmpty){currentUser=matches.first;await refreshUsers();notifyListeners();return currentUser;}
-  final all=await db!.query('users',orderBy:'id');
-  if(all.isEmpty){
-    final id=await db!.insert('users',{'name':normalized,'username':normalized,'email':normalized,'role':'manager','pin_hash':'','active':1});
-    final row=await db!.query('users',where:'id=?',whereArgs:[id],limit:1);
-    currentUser=row.first;await refreshUsers();notifyListeners();return currentUser;
-  }
-  final hasEmail=all.any((u)=>(u['email'] as String?)?.isNotEmpty==true);
-  final legacyManager=all.where((u)=>u['role']=='manager'&&(u['email'] as String?)==null).toList();
-  if(!hasEmail&&legacyManager.isNotEmpty){
-    await db!.update('users',{'email':normalized,'username':normalized,'name':normalized},where:'id=?',whereArgs:[legacyManager.first['id']]);
-    final row=await db!.query('users',where:'id=?',whereArgs:[legacyManager.first['id']],limit:1);
-    currentUser=row.first;await refreshUsers();notifyListeners();return currentUser;
-  }
-  return null;
+  if(matches.isEmpty)return null;
+  currentUser=matches.first;await refreshUsers();notifyListeners();return currentUser;
+}
+Future<bool> isEmailAllowed(String email) async {
+  final all=await db!.query('users');
+  if(all.isEmpty)return true;
+  final matches=await db!.query('users',where:'email=? AND active=1',whereArgs:[email.trim().toLowerCase()],limit:1);
+  return matches.isNotEmpty;
+}
+Future<void> registerFirstManager(String name,String email) async {
+  final all=await db!.query('users');
+  if(all.isNotEmpty)throw StateError('Manager account already exists.');
+  final normalized=email.trim().toLowerCase();
+  final id=await db!.insert('users',{'name':name.trim(),'username':normalized,'email':normalized,'role':'manager','pin_hash':'','active':1});
+  final row=await db!.query('users',where:'id=?',whereArgs:[id],limit:1);
+  currentUser=row.first;await refreshUsers();notifyListeners();
 }
 Future<void> addStaff(String name,String email) async {
   final normalized=email.toLowerCase().trim();
@@ -102,55 +103,84 @@ class CashierApp extends StatelessWidget {
 }
 class AuthGate extends StatefulWidget {const AuthGate({super.key});@override State<AuthGate> createState()=>_AuthGateState();}
 class _AuthGateState extends State<AuthGate> {
- final AppLinks _appLinks=AppLinks(); StreamSubscription<Uri>? _linkSub;
- String? _pendingLink; bool _restoring=true;
- @override void initState(){super.initState();_restore();_linkSub=_appLinks.uriLinkStream.listen((uri)=>_receiveLink(uri.toString()));_appLinks.getInitialLink().then((uri){if(uri!=null)_receiveLink(uri.toString());}).catchError((_){ });}
- Future<void> _restore() async {final user=FirebaseAuth.instance.currentUser;if(user?.email!=null){final allowed=await DB.i.authorizeEmail(user!.email!);if(allowed==null)await FirebaseAuth.instance.signOut();}if(mounted)setState(()=>_restoring=false);}
- Future<void> _receiveLink(String link) async {if(!FirebaseAuth.instance.isSignInWithEmailLink(link))return;final prefs=await SharedPreferences.getInstance();final email=prefs.getString('cashier_pending_email');if(email!=null&&email.isNotEmpty){await _finish(link,email);}else if(mounted){setState(()=>_pendingLink=link);}}
- Future<void> _finish(String link,String email) async {
-  try{final credential=await FirebaseAuth.instance.signInWithEmailLink(email:email.trim(),emailLink:link);final allowed=await DB.i.authorizeEmail(credential.user?.email??email);
-   if(allowed==null){await FirebaseAuth.instance.signOut();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('هذا البريد غير مسجل ضمن فريق المتجر. اطلب من المدير إضافته أولاً.')));}
-   else{final prefs=await SharedPreferences.getInstance();await prefs.remove('cashier_pending_email');}
-  }on FirebaseAuthException catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_authError(e.code))));}
-  if(mounted)setState(()=>_pendingLink=null);
+ bool _restoring=true;
+ @override void initState(){super.initState();_restore();}
+ Future<void> _restore() async {
+  final user=FirebaseAuth.instance.currentUser;
+  if(user?.email!=null){final allowed=await DB.i.authorizeEmail(user!.email!);if(allowed==null)await FirebaseAuth.instance.signOut();}
+  if(mounted)setState(()=>_restoring=false);
  }
- @override void dispose(){_linkSub?.cancel();super.dispose();}
- @override Widget build(BuildContext context){if(_restoring)return const Scaffold(body:Center(child:CircularProgressIndicator()));if(DB.i.currentUser!=null)return const MainShell();return AccessScreen(pendingLink:_pendingLink,onCompleteLink:_finish);}
+ @override Widget build(BuildContext context){if(_restoring)return const Scaffold(body:Center(child:CircularProgressIndicator()));if(DB.i.currentUser!=null)return const MainShell();return const AccessScreen();}
 }
-String _authError(String code){switch(code){case 'invalid-email':return 'البريد الإلكتروني غير صحيح.';case 'user-disabled':return 'هذا الحساب معطّل.';case 'expired-action-code':return 'انتهت صلاحية رابط الدخول. اطلب رابطاً جديداً.';case 'invalid-action-code':return 'رابط الدخول غير صالح أو تم استخدامه مسبقاً.';case 'too-many-requests':return 'محاولات كثيرة. حاول لاحقاً.';case 'network-request-failed':return 'تحقق من اتصال الإنترنت وحاول مجدداً.';default:return 'تعذر تسجيل الدخول. ($code)';}}
-class AccessScreen extends StatefulWidget {
- final String? pendingLink; final Future<void> Function(String,String)? onCompleteLink;
- const AccessScreen({super.key,this.pendingLink,this.onCompleteLink});
- @override State<AccessScreen> createState()=>_AccessScreenState();
-}
+String _authError(String code){switch(code){
+ case 'invalid-email':return 'البريد الإلكتروني غير صحيح.';
+ case 'user-disabled':return 'هذا الحساب معطّل.';
+ case 'user-not-found':case 'wrong-password':case 'invalid-credential':return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+ case 'email-already-in-use':return 'هذا البريد لديه حساب بالفعل. استخدم «نسيت كلمة المرور؟» لتعيين كلمة مرور.';
+ case 'weak-password':return 'كلمة المرور ضعيفة. استخدم 6 أحرف على الأقل.';
+ case 'too-many-requests':return 'محاولات كثيرة. حاول لاحقاً.';
+ case 'network-request-failed':return 'تحقق من اتصال الإنترنت وحاول مجدداً.';
+ default:return 'تعذر إكمال العملية. ($code)';
+}}
+class AccessScreen extends StatefulWidget {const AccessScreen({super.key});@override State<AccessScreen> createState()=>_AccessScreenState();}
 class _AccessScreenState extends State<AccessScreen>{
- final email=TextEditingController();bool busy=false,sent=false;
- @override void dispose(){email.dispose();super.dispose();}
+ final email=TextEditingController(),password=TextEditingController(),name=TextEditingController();
+ bool busy=false,register=false,showPassword=false;
+ @override void dispose(){email.dispose();password.dispose();name.dispose();super.dispose();}
+ void message(String value){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(value)));}
  Future<void> submit() async {
-  final address=email.text.trim().toLowerCase();
-  if(!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل بريداً إلكترونياً صحيحاً.')));return;}
+  final address=email.text.trim().toLowerCase(),pass=password.text,ar=DB.i.lang=='ar';
+  if(!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(address)){message(ar?'أدخل بريداً إلكترونياً صحيحاً.':'Enter a valid email address.');return;}
+  if(pass.length<6){message(ar?'كلمة المرور يجب أن تكون 6 أحرف على الأقل.':'Password must be at least 6 characters.');return;}
+  if(register&&DB.i.users.isEmpty&&name.text.trim().isEmpty){message(ar?'أدخل اسم المدير.':'Enter the manager name.');return;}
   setState(()=>busy=true);
   try{
-   if(widget.pendingLink!=null){await widget.onCompleteLink!(widget.pendingLink!,address);}
-   else{
-    final settings=ActionCodeSettings(url:'https://cashier-mz.firebaseapp.com/finishSignIn',handleCodeInApp:true,androidPackageName:'com.mz.cashier',androidInstallApp:true);
-    await FirebaseAuth.instance.sendSignInLinkToEmail(email:address,actionCodeSettings:settings);
-    final prefs=await SharedPreferences.getInstance();await prefs.setString('cashier_pending_email',address);
-    if(mounted){setState(()=>sent=true);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أرسلنا رابط تسجيل الدخول إلى بريدك الإلكتروني. افتح الرسالة على هذا الجهاز.')));}
+   if(register){
+    if(!await DB.i.isEmailAllowed(address)){message(ar?'هذا البريد غير مضاف من المدير إلى فريق العمل.':'This email is not on the store team list.');}
+    else{
+     final credential=await FirebaseAuth.instance.createUserWithEmailAndPassword(email:address,password:pass);
+     if(DB.i.users.isEmpty){await DB.i.registerFirstManager(name.text,address);}
+     else{final allowed=await DB.i.authorizeEmail(credential.user?.email??address);if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'لا تملك صلاحية الدخول إلى هذا المتجر.':'This account is not authorized for this store.');}}
+    }
+   }else{
+    final credential=await FirebaseAuth.instance.signInWithEmailAndPassword(email:address,password:pass);
+    final allowed=await DB.i.authorizeEmail(credential.user?.email??address);
+    if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'هذا البريد غير مسجل ضمن فريق المتجر أو أن الحساب معطّل.':'This email is not authorized for this store or the account is disabled.');}
    }
-  }on FirebaseAuthException catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_authError(e.code))));}
-  catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إكمال العملية: $e')));}
+  }on FirebaseAuthException catch(e){message(_authError(e.code));}
+  catch(e){message(ar?'تعذر إكمال العملية: $e':'Could not complete: $e');}
   if(mounted)setState(()=>busy=false);
  }
- @override Widget build(BuildContext context){final ar=DB.i.lang=='ar';return Scaffold(body:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-  const SizedBox(height:28),const Center(child:BrandMark()),const SizedBox(height:20),const Center(child:Text('CASHIER',style:TextStyle(fontSize:27,fontWeight:FontWeight.w900,letterSpacing:2,color:navy))),const Center(child:Text('BY MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,letterSpacing:3))),
-  const SizedBox(height:34),Text(widget.pendingLink!=null?(ar?'تأكيد تسجيل الدخول':'Complete sign in'):(ar?'تسجيل الدخول بالبريد الإلكتروني':'Sign in with email'),textAlign:TextAlign.center,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:ink)),
-  const SizedBox(height:8),Text(sent?(ar?'تم إرسال الرابط. افتح بريدك الإلكتروني واضغط عليه للعودة إلى التطبيق.':'Link sent. Open your email and tap it to return to the app.'):(ar?'أدخل بريدك الإلكتروني وسنرسل لك رابط دخول آمن دون كلمة مرور.':'Enter your email and we will send you a secure passwordless sign-in link.'),textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:12)),
-  const SizedBox(height:26),TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:InputDecoration(labelText:ar?'البريد الإلكتروني':'Email address',prefixIcon:const Icon(Icons.email_outlined))),
-  const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:submit,style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(52),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),icon:busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):Icon(widget.pendingLink!=null?Icons.verified_user_outlined:Icons.mark_email_read_outlined),label:Text(busy?(ar?'يرجى الانتظار...':'Please wait...'):(widget.pendingLink!=null?(ar?'تأكيد الدخول':'Complete sign in'):(ar?'إرسال رابط الدخول':'Send sign-in link')))),
-  if(sent)Padding(padding:const EdgeInsets.only(top:16),child:Text(ar?'إذا فتحت الرابط على جهاز آخر، ارجع لهذا التطبيق وأدخل نفس البريد لإكمال الدخول.':'If you open the link on another device, return here and enter the same email to complete sign-in.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11))),
-  const SizedBox(height:28),Text(ar?'تسجيل الدخول متاح فقط للبريد الذي أضافه مدير المتجر.':'Only email addresses added by the store manager can sign in.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11))
- ])))));}
+ Future<void> resetPassword() async {
+  final address=email.text.trim().toLowerCase(),ar=DB.i.lang=='ar';
+  if(!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(address)){message(ar?'أدخل بريدك الإلكتروني أولاً لإرسال رابط إعادة تعيين كلمة المرور.':'Enter your email first.');return;}
+  setState(()=>busy=true);
+  try{await FirebaseAuth.instance.sendPasswordResetEmail(email:address);message(ar?'إذا كان البريد مسجلاً، فسيصلك رابط إعادة تعيين كلمة المرور.':'If the email is registered, a password reset link will be sent.');}
+  on FirebaseAuthException catch(e){message(_authError(e.code));}
+  if(mounted)setState(()=>busy=false);
+ }
+ @override Widget build(BuildContext context){
+  final ar=DB.i.lang=='ar',firstManager=DB.i.users.isEmpty;
+  return Scaffold(body:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+   const SizedBox(height:28),const Center(child:BrandMark()),const SizedBox(height:20),
+   const Center(child:Text('CASHIER',style:TextStyle(fontSize:27,fontWeight:FontWeight.w900,letterSpacing:2,color:navy))),
+   const Center(child:Text('BY MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,letterSpacing:3))),
+   const SizedBox(height:34),
+   Text(register?(firstManager?(ar?'إنشاء حساب المدير':'Create manager account'):(ar?'تفعيل حساب الموظف':'Activate employee account')):(ar?'تسجيل الدخول':'Sign in'),textAlign:TextAlign.center,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:ink)),
+   const SizedBox(height:8),Text(ar?'سجّل الدخول باستخدام بريدك الإلكتروني وكلمة المرور.':'Sign in with your email and password.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:12)),
+   const SizedBox(height:24),
+   if(register&&firstManager)TextField(controller:name,textInputAction:TextInputAction.next,decoration:InputDecoration(labelText:ar?'اسم المدير':'Manager name',prefixIcon:const Icon(Icons.person_outline))),
+   if(register&&firstManager)const SizedBox(height:12),
+   TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],textInputAction:TextInputAction.next,decoration:InputDecoration(labelText:ar?'البريد الإلكتروني':'Email address',prefixIcon:const Icon(Icons.email_outlined))),
+   const SizedBox(height:12),
+   TextField(controller:password,obscureText:!showPassword,autofillHints:const [AutofillHints.password],onSubmitted:(_){if(!busy)submit();},decoration:InputDecoration(labelText:ar?'كلمة المرور':'Password',prefixIcon:const Icon(Icons.lock_outline),suffixIcon:IconButton(onPressed:()=>setState(()=>showPassword=!showPassword),icon:Icon(showPassword?Icons.visibility_off:Icons.visibility)))),
+   const SizedBox(height:16),
+   FilledButton.icon(onPressed:busy?null:submit,style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(52),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),icon:busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):Icon(register?Icons.person_add_alt_1:Icons.login_rounded),label:Text(busy?(ar?'يرجى الانتظار...':'Please wait...'):(register?(ar?'إنشاء الحساب':'Create account'):(ar?'دخول':'Sign in')))),
+   if(!register)TextButton(onPressed:busy?null:resetPassword,child:Text(ar?'نسيت كلمة المرور؟':'Forgot password?')),
+   const SizedBox(height:8),
+   TextButton(onPressed:busy?null:()=>setState(()=>register=!register),child:Text(register?(ar?'لديك حساب؟ سجّل الدخول':'Already have an account? Sign in'):(firstManager?(ar?'إنشاء حساب المدير لأول مرة':'Create the first manager account'):(ar?'تفعيل حساب موظف تمت إضافته':'Activate an invited employee account')))),
+   const SizedBox(height:20),Text(ar?'الموظفون يجب أن يستخدموا البريد الذي أضافه المدير إلى قائمة الفريق.':'Employees must use the email address added by the manager.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11))
+  ])))));}
 }
 
 class BrandMark extends StatelessWidget {const BrandMark({super.key});@override Widget build(BuildContext context)=>Container(width:44,height:44,decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(14)),child:const Icon(Icons.shopping_bag_rounded,color:teal,size:24));}
@@ -282,19 +312,17 @@ Future<void> productDialog(BuildContext context,[Map<String,Object?>? x])async{
 Future<void> staffDialog(BuildContext context) async {
  final s=DB.i;final name=TextEditingController(),email=TextEditingController();final key=GlobalKey<FormState>();
  await showDialog(context:context,builder:(d)=>AlertDialog(
-  title:Text(s.lang=='ar'?'إضافة موظف بالبريد الإلكتروني':'Add employee by email'),
+  title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),
   content:Form(key:key,child:Column(mainAxisSize:MainAxisSize.min,children:[
    TextFormField(controller:name,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم الموظف':'Employee name'),validator:(v)=>v==null||v.trim().isEmpty?'Required':null),
    const SizedBox(height:10),
-   TextFormField(controller:email,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:s.lang=='ar'?'البريد الإلكتروني للموظف':'Employee email'),validator:(v)=>v==null||!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())?'Enter a valid email':null)
+   TextFormField(controller:email,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:s.lang=='ar'?'البريد الإلكتروني للموظف':'Employee email'),validator:(v)=>v==null||!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(v.trim())?'Enter a valid email':null)
   ])),
   actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{
-   if(!key.currentState!.validate())return;final address=email.text.trim().toLowerCase();
-   try{await s.addStaff(name.text,address);final settings=ActionCodeSettings(url:'https://cashier-mz.firebaseapp.com/finishSignIn',handleCodeInApp:true,androidPackageName:'com.mz.cashier',androidInstallApp:true);await FirebaseAuth.instance.sendSignInLinkToEmail(email:address,actionCodeSettings:settings);
-    if(d.mounted){Navigator.pop(d);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'تمت إضافة الموظف وإرسال رابط الدخول إلى بريده.':'Employee added and sign-in link sent.')));}
-   }on FirebaseAuthException catch(e){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_authError(e.code))));}
-   catch(e){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إضافة الموظف: $e')));}
-  },child:Text(s.lang=='ar'?'إضافة وإرسال الرابط':'Add & send link'))]));
+   if(!key.currentState!.validate())return;
+   try{await s.addStaff(name.text,email.text);if(d.mounted){Navigator.pop(d);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'تمت إضافة الموظف. يمكنه إنشاء حسابه باستخدام البريد المضاف وكلمة مرور.':'Employee added. They can create an account using this email and a password.')));}}
+   catch(e){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'تعذرت إضافة الموظف: $e':'Could not add employee: $e')));}
+  },child:Text(s.lang=='ar'?'إضافة الموظف':'Add employee'))]));
  name.dispose();email.dispose();
 }
 
@@ -322,7 +350,7 @@ class SettingsScreen extends StatelessWidget {
     ListTile(leading:_icon(Icons.currency_exchange),title:Text(s.t(18)),subtitle:Text(s.currency),trailing:const Icon(Icons.chevron_right),onTap:()=>_choose(context,s.lang=='ar'?'اختر العملة':'Choose currency',{for(final c in currencies)c:c},s.currency,(v)=>s.set('currency',v)))
    ]),
    _section(s.lang=='ar'?'فريق العمل':'Team management',[
-    ListTile(leading:_icon(Icons.person_add_alt_1),title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),subtitle:Text(s.lang=='ar'?'إضافة بريد الموظف وإرسال رابط الدخول':'Add employee email and send a sign-in link'),trailing:const Icon(Icons.add_circle_outline,color:teal),onTap:()=>staffDialog(context)),
+    ListTile(leading:_icon(Icons.person_add_alt_1),title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),subtitle:Text(s.lang=='ar'?'إضافة بريد الموظف للسماح له بإنشاء حساب':'Add employee email to allow account registration'),trailing:const Icon(Icons.add_circle_outline,color:teal),onTap:()=>staffDialog(context)),
     ...s.users.where((u)=>u['role']=='employee').map((u)=>ListTile(leading:_icon(Icons.badge_outlined),title:Text(u['name'] as String),subtitle:Text(u['email'] as String? ?? ''),trailing:Switch(value:(u['active'] as int)==1,onChanged:(v)=>s.setUserActive(u['id'] as int,v))))
    ]),
    _section(s.lang=='ar'?'الحساب الحالي':'Current account',[ListTile(leading:_icon(Icons.account_circle_outlined),title:Text(s.currentUser?['name'] as String? ?? ''),subtitle:Text(s.isManager?(s.lang=='ar'?'مدير':'Manager'):(s.lang=='ar'?'موظف':'Employee')),trailing:TextButton(onPressed:s.logout,child:Text(s.lang=='ar'?'خروج':'Logout')))]),
