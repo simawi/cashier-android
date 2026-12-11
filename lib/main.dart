@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:app_links/app_links.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
@@ -227,7 +228,7 @@ class _POSScreenState extends State<POSScreen>{
     })),
    Container(color:Colors.white,padding:const EdgeInsets.fromLTRB(16,12,16,14),child:Column(children:[
     Row(children:[Expanded(child:Text('${s.t(6)} (${s.itemCount})',style:const TextStyle(fontWeight:FontWeight.w800,color:ink))),Text(s.money(s.total),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w900,color:navy))]),
-    if(s.cart.isNotEmpty)SizedBox(height:min(112,s.cart.length*36.0),child:ListView(shrinkWrap:true,children:s.cart.entries.map((e){final x=s.products.firstWhere((v)=>v['id']==e.key);return Row(children:[
+    if(s.cart.isNotEmpty)SizedBox(height:math.min(112,s.cart.length*36.0),child:ListView(shrinkWrap:true,children:s.cart.entries.map((e){final x=s.products.firstWhere((v)=>v['id']==e.key);return Row(children:[
      Expanded(child:Text(x['name'] as String,style:const TextStyle(fontSize:12))),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>s.qty(e.key,-1),icon:const Icon(Icons.remove_circle_outline,size:18)),
      Text('${e.value}',style:const TextStyle(fontWeight:FontWeight.bold)),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>s.qty(e.key,1),icon:const Icon(Icons.add_circle_outline,size:18))
     ]);}).toList())),
