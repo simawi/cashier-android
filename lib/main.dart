@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
@@ -17,18 +20,28 @@ const words={
 
 Future<void> main() async {WidgetsFlutterBinding.ensureInitialized();await DB.i.init();runApp(const CashierApp());}
 class DB extends ChangeNotifier {
- DB._();static final i=DB._();Database? db;String lang='ar',currency='SDG';List<Map<String,Object?>> products=[],sales=[];Map<int,int> cart={};
+ DB._();static final i=DB._();Database? db;String lang='ar',currency='SDG';List<Map<String,Object?>> products=[],sales=[],users=[];Map<int,int> cart={};Map<String,Object?>? currentUser;
+ bool get isManager=>currentUser?['role']=='manager';
+ String _digest(String salt,String pin)=>sha256.convert(utf8.encode(salt+':'+pin)).toString();
+ String _newSalt()=>List.generate(16,(_)=>Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
  String t(int n)=>words[lang]![n];
  Future<void> init() async {
-  db=await openDatabase(p.join(await getDatabasesPath(),'cashier.db'),version:1,onCreate:(d,v) async {
+  db=await openDatabase(p.join(await getDatabasesPath(),'cashier.db'),version:2,onCreate:(d,v) async {
    await d.execute('CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,price REAL,stock INTEGER)');
    await d.execute('CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT,total REAL,currency TEXT,created TEXT)');
    await d.execute('CREATE TABLE lines(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,name TEXT,qty INTEGER,total REAL)');
    await d.execute('CREATE TABLE prefs(k TEXT PRIMARY KEY,v TEXT)');
-  });
+   await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,active INTEGER DEFAULT 1)');
+  },onUpgrade:(d,oldVersion,newVersion) async {if(oldVersion<2){await d.execute('CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,username TEXT UNIQUE,role TEXT,pin_hash TEXT,active INTEGER DEFAULT 1)');}});
   for(final x in await db!.query('prefs')){if(x['k']=='lang')lang=x['v'] as String;if(x['k']=='currency')currency=x['v'] as String;}
-  await refresh();
+  await refresh();await refreshUsers();
  }
+ Future<void> refreshUsers() async {users=await db!.query('users',orderBy:'name COLLATE NOCASE');notifyListeners();}
+ Future<void> createManager(String name,String username,String pin) async {final salt=_newSalt();await db!.insert('users',{'name':name,'username':username.toLowerCase().trim(),'role':'manager','pin_hash':salt+':'+_digest(salt,pin),'active':1});await refreshUsers();await login(username,pin);}
+ Future<bool> login(String username,String pin) async {final rows=await db!.query('users',where:'username=? AND active=1',whereArgs:[username.toLowerCase().trim()],limit:1);if(rows.isEmpty)return false;final parts=(rows.first['pin_hash'] as String).split(':');if(parts.length!=2||_digest(parts[0],pin)!=parts[1])return false;currentUser=rows.first;notifyListeners();return true;}
+ void logout(){currentUser=null;cart.clear();notifyListeners();}
+ Future<void> addStaff(String name,String username,String pin) async {final salt=_newSalt();await db!.insert('users',{'name':name.trim(),'username':username.toLowerCase().trim(),'role':'employee','pin_hash':salt+':'+_digest(salt,pin),'active':1});await refreshUsers();}
+ Future<void> setUserActive(int id,bool active) async {await db!.update('users',{'active':active?1:0},where:'id=? AND role=?',whereArgs:[id,'employee']);await refreshUsers();}
  Future<void> refresh() async {products=await db!.query('products',orderBy:'name COLLATE NOCASE');sales=await db!.query('sales',orderBy:'id DESC');notifyListeners();}
  Future<void> set(String k,String v) async {await db!.insert('prefs',{'k':k,'v':v},conflictAlgorithm:ConflictAlgorithm.replace);if(k=='lang')lang=v;if(k=='currency')currency=v;notifyListeners();}
  Future<void> save(String name,double price,int stock,[int? id]) async {final m={'name':name,'price':price,'stock':stock};if(id==null){await db!.insert('products',m);}else{await db!.update('products',m,where:'id=?',whereArgs:[id]);}await refresh();}
@@ -37,7 +50,7 @@ class DB extends ChangeNotifier {
  void qty(int id,int delta){final q=(cart[id]??0)+delta;if(q<=0){cart.remove(id);}else{final x=products.firstWhere((v)=>v['id']==id);if(q<=(x['stock'] as int))cart[id]=q;}notifyListeners();}
  double get total=>cart.entries.fold<double>(0,(a,e)=>a+((products.firstWhere((x)=>x['id']==e.key)['price'] as num).toDouble()*e.value*(rates[currency]??1)));
  int get itemCount=>cart.values.fold<int>(0,(a,b)=>a+b);
- String money(num n,[String? c])=>'${{NumberFormat('#,##0.##').format(n)} ${{c??currency}';
+ String money(num n,[String? c])=>'${NumberFormat('#,##0.##').format(n)} ${c??currency}';
  Future<bool> checkout() async {
   if(cart.isEmpty)return false;
   await db!.transaction((tx) async {
@@ -61,9 +74,15 @@ class CashierApp extends StatelessWidget {
      border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:const BorderSide(color:Color(0xFFE3EAF1))),
      enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:const BorderSide(color:Color(0xFFE3EAF1))),
      focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:const BorderSide(color:teal,width:1.5)))),
-   home:Directionality(textDirection:s.lang=='ar'?ui.TextDirection.rtl:ui.TextDirection.ltr,child:const MainShell()));
+   home:Directionality(textDirection:s.lang=='ar'?ui.TextDirection.rtl:ui.TextDirection.ltr,child:const AuthGate()));
  });
 }
+class AuthGate extends StatelessWidget {const AuthGate({super.key});@override Widget build(BuildContext context){final s=DB.i;if(s.users.isEmpty)return const AccessScreen(setup:true);if(s.currentUser==null)return const AccessScreen(setup:false);return const MainShell();}}
+class AccessScreen extends StatefulWidget {final bool setup;const AccessScreen({super.key,required this.setup});@override State<AccessScreen> createState()=>_AccessScreenState();}
+class _AccessScreenState extends State<AccessScreen>{final name=TextEditingController(),username=TextEditingController(),pin=TextEditingController();bool busy=false,obscure=true;@override void dispose(){name.dispose();username.dispose();pin.dispose();super.dispose();}
+ Future<void> submit() async {final s=DB.i;if(username.text.trim().isEmpty||pin.text.length<4||(widget.setup&&name.text.trim().isEmpty)){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'أكمل البيانات واجعل PIN أربعة أرقام على الأقل':'Complete all fields; PIN must be at least 4 characters')));return;}setState(()=>busy=true);try{if(widget.setup){await s.createManager(name.text,username.text,pin.text);}else{final ok=await s.login(username.text,pin.text);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'اسم المستخدم أو PIN غير صحيح':'Incorrect username or PIN')));}}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'اسم المستخدم مستخدم بالفعل':'Username already exists')));}if(mounted)setState(()=>busy=false);}
+ @override Widget build(BuildContext context){final s=DB.i;final ar=s.lang=='ar';return Scaffold(body:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[const SizedBox(height:28),const Center(child:BrandMark()),const SizedBox(height:20),const Center(child:Text('CASHIER',style:TextStyle(fontSize:27,fontWeight:FontWeight.w900,letterSpacing:2,color:navy))),const Center(child:Text('BY MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,letterSpacing:3))),const SizedBox(height:34),Text(widget.setup?(ar?'إنشاء حساب المدير':'Create manager account'):(ar?'تسجيل الدخول':'Sign in'),textAlign:TextAlign.center,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:ink)),const SizedBox(height:8),Text(widget.setup?(ar?'أنشئ حساب المدير الرئيسي للمتجر':'Set up the store owner account'):(ar?'أدخل بيانات حسابك للمتابعة':'Enter your account credentials to continue'),textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:12)),const SizedBox(height:26),if(widget.setup)TextField(controller:name,decoration:InputDecoration(labelText:ar?'اسم المدير':'Manager name',prefixIcon:const Icon(Icons.person_outline))),if(widget.setup)const SizedBox(height:12),TextField(controller:username,decoration:InputDecoration(labelText:ar?'اسم المستخدم':'Username',prefixIcon:const Icon(Icons.account_circle_outlined))),const SizedBox(height:12),TextField(controller:pin,obscureText:obscure,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:ar?'رمز PIN':'PIN',prefixIcon:const Icon(Icons.lock_outline),suffixIcon:IconButton(onPressed:()=>setState(()=>obscure=!obscure),icon:Icon(obscure?Icons.visibility_outlined:Icons.visibility_off_outlined)))),const SizedBox(height:20),FilledButton(onPressed:busy?null:submit,style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(52),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),child:Text(busy?(ar?'يرجى الانتظار...':'Please wait...'):(widget.setup?(ar?'إنشاء الحساب':'Create account'):(ar?'دخول':'Sign in')))),if(!widget.setup)Padding(padding:const EdgeInsets.only(top:18),child:Text(ar?'إذا كنت موظفاً استخدم اسم المستخدم ورمز PIN المخصصين لك.':'Employees should use their assigned username and PIN.',textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11)))])))));}}
+
 class BrandMark extends StatelessWidget {const BrandMark({super.key});@override Widget build(BuildContext context)=>Container(width:44,height:44,decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(14)),child:const Icon(Icons.shopping_bag_rounded,color:teal,size:24));}
 class MainShell extends StatefulWidget {const MainShell({super.key});@override State<MainShell> createState()=>_MainShellState();}
 class _MainShellState extends State<MainShell>{
@@ -73,9 +92,9 @@ class _MainShellState extends State<MainShell>{
   final icons=[Icons.grid_view_rounded,Icons.point_of_sale_rounded,Icons.inventory_2_rounded,Icons.query_stats_rounded,Icons.tune_rounded];
   return Scaffold(
    appBar:AppBar(toolbarHeight:72,title:Row(children:[const BrandMark(),const SizedBox(width:12),const Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[Text('CASHIER',style:TextStyle(fontSize:17,fontWeight:FontWeight.w900,letterSpacing:1.1)),Text('BUSINESS MANAGEMENT',style:TextStyle(fontSize:9,color:muted,fontWeight:FontWeight.w700,letterSpacing:1.1))])]),
-    actions:[IconButton(onPressed:()=>setState(()=>tab=4),icon:const Icon(Icons.tune_rounded)),Padding(padding:const EdgeInsetsDirectional.only(end:16,start:4),child:CircleAvatar(backgroundColor:navy,child:const Text('MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,fontSize:12))))]),
-   body:IndexedStack(index:tab,children:pages),
-   bottomNavigationBar:NavigationBar(height:70,backgroundColor:Colors.white,indicatorColor:teal.withOpacity(.13),selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:[for(int i=0;i<5;i++)NavigationDestination(icon:Icon(icons[i]),selectedIcon:Icon(icons[i],color:teal),label:s.t(i))]));
+    actions:[if(s.isManager)IconButton(onPressed:()=>setState(()=>tab=4),icon:const Icon(Icons.tune_rounded)),Padding(padding:const EdgeInsetsDirectional.only(end:8,start:4),child:Center(child:Text(s.currentUser?['name'] as String? ?? 'MZ',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700,color:muted)))),IconButton(tooltip:s.lang=='ar'?'تسجيل الخروج':'Sign out',onPressed:s.logout,icon:const Icon(Icons.logout_rounded))]),
+   body:s.isManager?IndexedStack(index:tab,children:pages):const POSScreen(),
+   bottomNavigationBar:s.isManager?NavigationBar(height:70,backgroundColor:Colors.white,indicatorColor:teal.withOpacity(.13),selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:[for(int i=0;i<5;i++)NavigationDestination(icon:Icon(icons[i]),selectedIcon:Icon(icons[i],color:teal),label:s.t(i))]):NavigationBar(height:70,backgroundColor:Colors.white,selectedIndex:0,destinations:[NavigationDestination(icon:const Icon(Icons.point_of_sale_rounded,color:teal),label:s.t(1))]));
  }
 }
 class PageHeading extends StatelessWidget {
@@ -96,7 +115,7 @@ class DashboardScreen extends StatelessWidget {
     child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
      Row(children:[const Icon(Icons.account_balance_wallet_outlined,color:teal),const SizedBox(width:8),Text(s.t(5),style:const TextStyle(color:Colors.white70,fontWeight:FontWeight.w600)),const Spacer(),const Icon(Icons.more_horiz,color:Colors.white70)]),
      const SizedBox(height:15),Text(s.money(s.today),style:const TextStyle(color:Colors.white,fontSize:30,fontWeight:FontWeight.w900)),
-     const SizedBox(height:5),Text('${{s.sales.length} ${{s.t(16)}',style:const TextStyle(color:Colors.white60,fontSize:11)),
+     const SizedBox(height:5),Text('${s.sales.length} ${s.t(16)}',style:const TextStyle(color:Colors.white60,fontSize:11)),
      const SizedBox(height:16),Row(children:[_pill(Icons.point_of_sale,s.t(1)),const SizedBox(width:8),_pill(Icons.inventory_2_outlined,s.t(2))])
     ]))),
    Padding(padding:const EdgeInsets.fromLTRB(18,22,18,10),child:Text(s.lang=='ar'?'ملخص المتجر':'Store overview',style:const TextStyle(fontWeight:FontWeight.w900,fontSize:16,color:ink))),
@@ -134,18 +153,18 @@ class _POSScreenState extends State<POSScreen>{
       Row(children:[Container(width:36,height:36,decoration:BoxDecoration(color:teal.withOpacity(.1),borderRadius:BorderRadius.circular(11)),child:const Icon(Icons.inventory_2_outlined,color:teal,size:19)),const Spacer(),if(selected>0)CircleAvatar(radius:12,backgroundColor:teal,child:Text('$selected',style:const TextStyle(color:Colors.white,fontSize:11,fontWeight:FontWeight.bold)))]),
       const Spacer(),Text(x['name'] as String,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w800,color:ink,fontSize:13)),
       const SizedBox(height:4),Text(s.money(x['price'] as num,'SDG'),style:const TextStyle(fontWeight:FontWeight.w900,color:teal,fontSize:13)),
-      Row(children:[Expanded(child:Text('${{s.t(12)}: $stock',style:TextStyle(fontSize:10,color:stock<=5?Colors.deepOrange:muted))),const Icon(Icons.add_circle_rounded,color:teal,size:20)])
+      Row(children:[Expanded(child:Text('${s.t(12)}: $stock',style:TextStyle(fontSize:10,color:stock<=5?Colors.deepOrange:muted))),const Icon(Icons.add_circle_rounded,color:teal,size:20)])
      ]))));
     })),
    Container(color:Colors.white,padding:const EdgeInsets.fromLTRB(16,12,16,14),child:Column(children:[
-    Row(children:[Expanded(child:Text('${{s.t(6)} (${{s.itemCount})',style:const TextStyle(fontWeight:FontWeight.w800,color:ink))),Text(s.money(s.total),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w900,color:navy))]),
+    Row(children:[Expanded(child:Text('${s.t(6)} (${s.itemCount})',style:const TextStyle(fontWeight:FontWeight.w800,color:ink))),Text(s.money(s.total),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w900,color:navy))]),
     if(s.cart.isNotEmpty)SizedBox(height:Math.min(112,s.cart.length*36.0),child:ListView(shrinkWrap:true,children:s.cart.entries.map((e){final x=s.products.firstWhere((v)=>v['id']==e.key);return Row(children:[
      Expanded(child:Text(x['name'] as String,style:const TextStyle(fontSize:12))),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>s.qty(e.key,-1),icon:const Icon(Icons.remove_circle_outline,size:18)),
-     Text('${{e.value}',style:const TextStyle(fontWeight:FontWeight.bold)),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>s.qty(e.key,1),icon:const Icon(Icons.add_circle_outline,size:18))
+     Text('${e.value}',style:const TextStyle(fontWeight:FontWeight.bold)),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>s.qty(e.key,1),icon:const Icon(Icons.add_circle_outline,size:18))
     ]);}).toList())),
     const SizedBox(height:8),
     SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:s.cart.isEmpty?null:()async{final ok=await s.checkout();if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(ok?s.t(20):s.t(21)),behavior:SnackBarBehavior.floating));},
-     icon:const Icon(Icons.lock_rounded,size:18),label:Text('${{s.t(8)} • ${{s.money(s.total)}'),style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(48),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)))))
+     icon:const Icon(Icons.lock_rounded,size:18),label:Text('${s.t(8)} • ${s.money(s.total)}'),style:FilledButton.styleFrom(backgroundColor:navy,minimumSize:const Size.fromHeight(48),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)))))
    ]))
   ]);
  }
@@ -162,7 +181,7 @@ class ProductsScreen extends StatelessWidget {
      return Card(child:ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:13,vertical:5),
       leading:Container(width:43,height:43,decoration:BoxDecoration(color:teal.withOpacity(.1),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.inventory_2_outlined,color:teal)),
       title:Text(x['name'] as String,style:const TextStyle(fontWeight:FontWeight.w800,color:ink)),
-      subtitle:Text('${{s.t(12)}: $stock',style:TextStyle(color:stock<=5?Colors.deepOrange:muted,fontSize:11)),
+      subtitle:Text('${s.t(12)}: $stock',style:TextStyle(color:stock<=5?Colors.deepOrange:muted,fontSize:11)),
       trailing:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.end,children:[
        Text(s.money(x['price'] as num,'SDG'),style:const TextStyle(fontWeight:FontWeight.w900,color:navy)),
        PopupMenuButton<String>(padding:EdgeInsets.zero,onSelected:(v)async{if(v=='edit')await productDialog(context,x);if(v=='delete')await _deleteProduct(context,x);},itemBuilder:(_)=>[
@@ -175,7 +194,7 @@ class ProductsScreen extends StatelessWidget {
 }
 Future<void> _deleteProduct(BuildContext context,Map<String,Object?> x)async{
  final s=DB.i;final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(s.lang=='ar'?'حذف المنتج؟':'Delete product?'),
-  content:Text(s.lang=='ar'?'سيتم حذف ${{x['name']} من قائمة المنتجات.':'${{x['name']} will be removed from products.'),
+  content:Text(s.lang=='ar'?'سيتم حذف ${x['name']} من قائمة المنتجات.':'${x['name']} will be removed from products.'),
   actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(s.t(14))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(s.lang=='ar'?'حذف':'Delete'))]));
  if(yes==true)await s.remove(x['id'] as int);
 }
@@ -190,6 +209,8 @@ Future<void> productDialog(BuildContext context,[Map<String,Object?>? x])async{
   actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{if(!key.currentState!.validate())return;await s.save(name.text.trim(),double.parse(price.text),int.parse(stock.text),x==null?null:x['id'] as int);if(d.mounted)Navigator.pop(d);},child:Text(s.t(13)))]
  ));
 }
+Future<void> staffDialog(BuildContext context) async {final s=DB.i;final name=TextEditingController(),username=TextEditingController(),pin=TextEditingController();final key=GlobalKey<FormState>();await showDialog(context:context,builder:(d)=>AlertDialog(title:Text(s.lang=='ar'?'إضافة موظف جديد':'Add employee'),content:Form(key:key,child:Column(mainAxisSize:MainAxisSize.min,children:[TextFormField(controller:name,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم الموظف':'Employee name'),validator:(v)=>v==null||v.trim().isEmpty?'Required':null),const SizedBox(height:10),TextFormField(controller:username,decoration:InputDecoration(labelText:s.lang=='ar'?'اسم المستخدم':'Username'),validator:(v)=>v==null||v.trim().length<3?'Min 3 characters':null),const SizedBox(height:10),TextFormField(controller:pin,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:'PIN'),validator:(v)=>v==null||v.length<4?'Min 4 digits':null)])),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(s.t(14))),FilledButton(onPressed:()async{if(!key.currentState!.validate())return;try{await s.addStaff(name.text,username.text,pin.text);if(d.mounted)Navigator.pop(d);}catch(_){if(d.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s.lang=='ar'?'اسم المستخدم موجود مسبقاً':'Username already exists')));}},child:Text(s.t(13)))]));name.dispose();username.dispose();pin.dispose();}
+
 class ReportsScreen extends StatelessWidget {
  const ReportsScreen({super.key});
  @override Widget build(BuildContext context){
@@ -213,6 +234,11 @@ class SettingsScreen extends StatelessWidget {
     ListTile(leading:_icon(Icons.language),title:Text(s.t(17)),subtitle:Text(langs[s.lang]!),trailing:const Icon(Icons.chevron_right),onTap:()=>_choose(context,s.lang=='ar'?'اختر اللغة':'Choose language',langs,s.lang,(v)=>s.set('lang',v))),
     ListTile(leading:_icon(Icons.currency_exchange),title:Text(s.t(18)),subtitle:Text(s.currency),trailing:const Icon(Icons.chevron_right),onTap:()=>_choose(context,s.lang=='ar'?'اختر العملة':'Choose currency',{for(final c in currencies)c:c},s.currency,(v)=>s.set('currency',v)))
    ]),
+   _section(s.lang=='ar'?'فريق العمل':'Team management',[
+    ListTile(leading:_icon(Icons.person_add_alt_1),title:Text(s.lang=='ar'?'إضافة موظف':'Add employee'),subtitle:Text(s.lang=='ar'?'إنشاء حساب دخول برمز PIN':'Create an employee login with PIN'),trailing:const Icon(Icons.add_circle_outline,color:teal),onTap:()=>staffDialog(context)),
+    ...s.users.where((u)=>u['role']=='employee').map((u)=>ListTile(leading:_icon(Icons.badge_outlined),title:Text(u['name'] as String),subtitle:Text('@'+(u['username'] as String)),trailing:Switch(value:(u['active'] as int)==1,onChanged:(v)=>s.setUserActive(u['id'] as int,v))))
+   ]),
+   _section(s.lang=='ar'?'الحساب الحالي':'Current account',[ListTile(leading:_icon(Icons.account_circle_outlined),title:Text(s.currentUser?['name'] as String? ?? ''),subtitle:Text(s.isManager?(s.lang=='ar'?'مدير':'Manager'):(s.lang=='ar'?'موظف':'Employee')),trailing:TextButton(onPressed:s.logout,child:Text(s.lang=='ar'?'خروج':'Logout')))]),
    _section(s.lang=='ar'?'التطبيق':'Application',[ListTile(leading:_icon(Icons.info_outline),title:Text(s.t(19)),subtitle:const Text('CASHIER by MZ'),trailing:const Icon(Icons.chevron_right),onTap:()=>showAboutDialog(context:context,applicationName:'CASHIER',applicationVersion:'1.0.0',applicationLegalese:'© 2026 MZ'))]),
    Padding(padding:const EdgeInsets.all(20),child:Column(children:[const BrandMark(),const SizedBox(height:10),const Text('CASHIER',style:TextStyle(fontSize:18,fontWeight:FontWeight.w900,letterSpacing:1.5,color:navy)),const Text('BY MZ',style:TextStyle(color:teal,fontWeight:FontWeight.w900,letterSpacing:2)),const SizedBox(height:6),const Text('Version 1.0.0',style:TextStyle(color:muted,fontSize:11))])),
    Padding(padding:const EdgeInsets.symmetric(horizontal:18),child:Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Colors.orange.withOpacity(.08),borderRadius:BorderRadius.circular(13)),child:Text(s.lang=='ar'?'أسعار تحويل العملات الحالية تقديرية وثابتة داخل التطبيق. راجعها وحدّثها قبل الاعتماد على عملة غير عملة التسعير.':'Exchange rates are estimated and fixed in the app. Review them before using a currency other than the pricing currency.',style:const TextStyle(fontSize:11,color:ink))))
@@ -232,7 +258,7 @@ Widget saleTile(Map<String,Object?> x){
  final s=DB.i;final date=DateTime.tryParse(x['created'] as String);
  return Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:3),child:Card(child:ListTile(
   leading:Container(width:40,height:40,decoration:BoxDecoration(color:teal.withOpacity(.1),borderRadius:BorderRadius.circular(12)),child:const Icon(Icons.receipt_long_rounded,color:teal)),
-  title:Text('Invoice #${{x['id']}',style:const TextStyle(fontWeight:FontWeight.w800,color:ink)),
+  title:Text('Invoice #${x['id']}',style:const TextStyle(fontWeight:FontWeight.w800,color:ink)),
   subtitle:Text(date==null?'':DateFormat('d MMM, yyyy • HH:mm').format(date),style:const TextStyle(fontSize:10,color:muted)),
   trailing:Text(s.money(x['total'] as num,x['currency'] as String),style:const TextStyle(fontWeight:FontWeight.w900,color:navy,fontSize:12))
  )));
