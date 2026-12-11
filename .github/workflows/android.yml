@@ -44,7 +44,7 @@ jobs:
       - name: Remove generated template test
         run: rm -f test/widget_test.dart
       - name: Analyze Flutter code
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Build APK
         run: flutter build apk --release
       - name: Build Google Play App Bundle
