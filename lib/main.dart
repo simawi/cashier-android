@@ -147,7 +147,7 @@ class _AccessScreenState extends State<AccessScreen>{
      final credential=await FirebaseAuth.instance.createUserWithEmailAndPassword(email:address,password:pass);
      await credential.user?.sendEmailVerification();
      if(DB.i.users.isEmpty){await DB.i.registerFirstManager(name.text,address);}
-     else{final allowed=await DB.i.authorizeEmail(credential.user?.email??address);if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'لا تملك صلاحية الدخول إلى هذا المتجر.':'This account is not authorized for this store.');return;}}
+     else{final allowed=await DB.i.authorizeEmail(credential.user?.email??address);if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'لا تملك صلاحية الدخول إلى هذا المتجر.':'This account is not authorized for this store.');}}
      await FirebaseAuth.instance.signOut();
      message(ar?'تم إنشاء الحساب. افتح رسالة التحقق في بريدك الإلكتروني، ثم سجّل الدخول.':'Account created. Verify your email, then sign in.');
     }
@@ -159,10 +159,10 @@ class _AccessScreenState extends State<AccessScreen>{
      await signedIn?.sendEmailVerification();
      await FirebaseAuth.instance.signOut();
      message(ar?'يجب تأكيد بريدك الإلكتروني أولاً. أرسلنا إليك رابط التحقق؛ افحص الوارد والرسائل غير المرغوب فيها.':'Verify your email first. A verification link has been sent; check your inbox and spam folder.');
-     return;
+    }else{
+     final allowed=await DB.i.authorizeEmail(signedIn.email??address);
+     if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'هذا البريد غير مسجل ضمن فريق المتجر أو أن الحساب معطّل.':'This email is not authorized for this store or the account is disabled.');}
     }
-    final allowed=await DB.i.authorizeEmail(signedIn.email??address);
-    if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'هذا البريد غير مسجل ضمن فريق المتجر أو أن الحساب معطّل.':'This email is not authorized for this store or the account is disabled.');}
    }
   }on FirebaseAuthException catch(e){message(_authError(e.code));}
   catch(e){message(ar?'تعذر إكمال العملية: $e':'Could not complete: $e');}
