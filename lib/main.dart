@@ -201,7 +201,7 @@ class _AccessScreenState extends State<AccessScreen>{
   ])))));}
 }
 
-class BrandMark extends StatelessWidget {const BrandMark({super.key});@override Widget build(BuildContext context)=>Container(width:44,height:44,decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(14)),child:const Icon(Icons.shopping_bag_rounded,color:teal,size:24));}
+class BrandMark extends StatelessWidget {const BrandMark({super.key});@override Widget build(BuildContext context)=>Container(width:44,height:44,decoration:BoxDecoration(gradient:const LinearGradient(colors:[Color(0xFF071A3A),Color(0xFF123D75)],begin:Alignment.topLeft,end:Alignment.bottomRight),borderRadius:BorderRadius.circular(14),border:Border.all(color:teal.withOpacity(.35))),alignment:Alignment.center,child:const Text('C',style:TextStyle(fontSize:31,fontWeight:FontWeight.w900,fontStyle:FontStyle.italic,color:Color(0xFF21D9F4),height:1)));}
 class MainShell extends StatefulWidget {const MainShell({super.key});@override State<MainShell> createState()=>_MainShellState();}
 class _MainShellState extends State<MainShell>{
  int tab=0;
