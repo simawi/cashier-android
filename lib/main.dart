@@ -105,7 +105,15 @@ class _AuthGateState extends State<AuthGate> {
  @override void initState(){super.initState();_restore();}
  Future<void> _restore() async {
   final user=FirebaseAuth.instance.currentUser;
-  if(user?.email!=null){final allowed=await DB.i.authorizeEmail(user!.email!);if(allowed==null)await FirebaseAuth.instance.signOut();}
+  if(user!=null){
+   await user.reload();
+   final refreshed=FirebaseAuth.instance.currentUser;
+   if(refreshed==null||!refreshed.emailVerified){await FirebaseAuth.instance.signOut();}
+   else if(refreshed.email!=null){
+    final allowed=await DB.i.authorizeEmail(refreshed.email!);
+    if(allowed==null)await FirebaseAuth.instance.signOut();
+   }
+  }
   if(mounted)setState(()=>_restoring=false);
  }
  @override Widget build(BuildContext context){if(_restoring)return const Scaffold(body:Center(child:CircularProgressIndicator()));if(DB.i.currentUser!=null)return const MainShell();return const AccessScreen();}
@@ -137,12 +145,23 @@ class _AccessScreenState extends State<AccessScreen>{
     if(!await DB.i.isEmailAllowed(address)){message(ar?'هذا البريد غير مضاف من المدير إلى فريق العمل.':'This email is not on the store team list.');}
     else{
      final credential=await FirebaseAuth.instance.createUserWithEmailAndPassword(email:address,password:pass);
+     await credential.user?.sendEmailVerification();
      if(DB.i.users.isEmpty){await DB.i.registerFirstManager(name.text,address);}
-     else{final allowed=await DB.i.authorizeEmail(credential.user?.email??address);if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'لا تملك صلاحية الدخول إلى هذا المتجر.':'This account is not authorized for this store.');}}
+     else{final allowed=await DB.i.authorizeEmail(credential.user?.email??address);if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'لا تملك صلاحية الدخول إلى هذا المتجر.':'This account is not authorized for this store.');return;}}
+     await FirebaseAuth.instance.signOut();
+     message(ar?'تم إنشاء الحساب. افتح رسالة التحقق في بريدك الإلكتروني، ثم سجّل الدخول.':'Account created. Verify your email, then sign in.');
     }
    }else{
     final credential=await FirebaseAuth.instance.signInWithEmailAndPassword(email:address,password:pass);
-    final allowed=await DB.i.authorizeEmail(credential.user?.email??address);
+    await credential.user?.reload();
+    final signedIn=FirebaseAuth.instance.currentUser;
+    if(signedIn==null||!signedIn.emailVerified){
+     await signedIn?.sendEmailVerification();
+     await FirebaseAuth.instance.signOut();
+     message(ar?'يجب تأكيد بريدك الإلكتروني أولاً. أرسلنا إليك رابط التحقق؛ افحص الوارد والرسائل غير المرغوب فيها.':'Verify your email first. A verification link has been sent; check your inbox and spam folder.');
+     return;
+    }
+    final allowed=await DB.i.authorizeEmail(signedIn.email??address);
     if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'هذا البريد غير مسجل ضمن فريق المتجر أو أن الحساب معطّل.':'This email is not authorized for this store or the account is disabled.');}
    }
   }on FirebaseAuthException catch(e){message(_authError(e.code));}
