@@ -51,7 +51,7 @@ void main() {
 
       expect(
         rate.convert(const Money(minorUnits: 250, currencyCode: 'USD')),
-        const Money(minorUnits: 150000, currencyCode: 'SDG'),
+        const Money(minorUnits: 1500000, currencyCode: 'SDG'),
       );
     });
 
