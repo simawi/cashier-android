@@ -47,7 +47,7 @@ jobs:
           convert assets/cashier_app_icon.svg -resize 432x432 -gravity center -background none -extent 512x512 "$RES/drawable-nodpi/ic_launcher_foreground.png"
           cat > "$RES/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@android:color/black"/>
+              <background android:drawable="@color/ic_launcher_background"/>
               <foreground android:drawable="@drawable/ic_launcher_foreground"/>
           </adaptive-icon>
           EOF
