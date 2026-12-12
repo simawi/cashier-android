@@ -149,6 +149,7 @@ class _AccessScreenState extends State<AccessScreen>{
      if(DB.i.users.isEmpty){await DB.i.registerFirstManager(name.text,address);}
      else{final allowed=await DB.i.authorizeEmail(credential.user?.email??address);if(allowed==null){await FirebaseAuth.instance.signOut();message(ar?'لا تملك صلاحية الدخول إلى هذا المتجر.':'This account is not authorized for this store.');}}
      await FirebaseAuth.instance.signOut();
+     DB.i.currentUser=null;
      message(ar?'تم إنشاء الحساب. افتح رسالة التحقق في بريدك الإلكتروني، ثم سجّل الدخول.':'Account created. Verify your email, then sign in.');
     }
    }else{
