@@ -206,13 +206,15 @@ class MainShell extends StatefulWidget {const MainShell({super.key});@override S
 class _MainShellState extends State<MainShell>{
  int tab=0;
  @override Widget build(BuildContext context){
-  final s=DB.i;final pages=[const DashboardScreen(),const POSScreen(),const ProductsScreen(),const ReportsScreen(),const SettingsScreen()];
-  final icons=[Icons.grid_view_rounded,Icons.point_of_sale_rounded,Icons.inventory_2_rounded,Icons.query_stats_rounded,Icons.tune_rounded];
-  return Scaffold(
-   appBar:AppBar(toolbarHeight:72,title:Row(children:[const BrandMark(),const SizedBox(width:12),const Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[Text('CASHIER',style:TextStyle(fontSize:17,fontWeight:FontWeight.w900,letterSpacing:1.1)),Text('BUSINESS MANAGEMENT',style:TextStyle(fontSize:9,color:muted,fontWeight:FontWeight.w700,letterSpacing:1.1))])]),
-    actions:[IconButton(tooltip:s.lang=='ar'?'آلة حاسبة':'Calculator',onPressed:()=>showCalculatorDialog(context,s.lang),icon:const Icon(Icons.calculate_outlined)),if(s.isManager)IconButton(onPressed:()=>setState(()=>tab=4),icon:const Icon(Icons.tune_rounded)),Padding(padding:const EdgeInsetsDirectional.only(end:8,start:4),child:Center(child:Text(s.currentUser?['name'] as String? ?? 'MZ',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700,color:muted)))),IconButton(tooltip:s.lang=='ar'?'تسجيل الخروج':'Sign out',onPressed:s.logout,icon:const Icon(Icons.logout_rounded))]),
-   body:s.isManager?IndexedStack(index:tab,children:pages):const POSScreen(),
-   bottomNavigationBar:s.isManager?NavigationBar(height:70,backgroundColor:Colors.white,indicatorColor:teal.withOpacity(.13),selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:[for(int i=0;i<5;i++)NavigationDestination(icon:Icon(icons[i]),selectedIcon:Icon(icons[i],color:teal),label:s.t(i))]):NavigationBar(height:70,backgroundColor:Colors.white,selectedIndex:0,destinations:[NavigationDestination(icon:const Icon(Icons.point_of_sale_rounded,color:teal),label:s.t(1))]));
+  return AnimatedBuilder(animation:DB.i,builder:(context,_){
+   final s=DB.i;final pages=[const DashboardScreen(),const POSScreen(),const ProductsScreen(),const ReportsScreen(),const SettingsScreen()];
+   final icons=[Icons.grid_view_rounded,Icons.point_of_sale_rounded,Icons.inventory_2_rounded,Icons.query_stats_rounded,Icons.tune_rounded];
+   return Scaffold(
+    appBar:AppBar(toolbarHeight:72,title:Row(children:[const BrandMark(),const SizedBox(width:12),const Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[Text('CASHIER',style:TextStyle(fontSize:17,fontWeight:FontWeight.w900,letterSpacing:1.1)),Text('BUSINESS MANAGEMENT',style:TextStyle(fontSize:9,color:muted,fontWeight:FontWeight.w700,letterSpacing:1.1))])]),
+     actions:[IconButton(tooltip:s.lang=='ar'?'آلة حاسبة':'Calculator',onPressed:()=>showCalculatorDialog(context,s.lang),icon:const Icon(Icons.calculate_outlined)),if(s.isManager)IconButton(onPressed:()=>setState(()=>tab=4),icon:const Icon(Icons.tune_rounded)),Padding(padding:const EdgeInsetsDirectional.only(end:8,start:4),child:Center(child:Text(s.currentUser?['name'] as String? ?? 'MZ',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700,color:muted)))),IconButton(tooltip:s.lang=='ar'?'تسجيل الخروج':'Sign out',onPressed:s.logout,icon:const Icon(Icons.logout_rounded))]),
+    body:s.isManager?IndexedStack(index:tab,children:pages):const POSScreen(),
+    bottomNavigationBar:s.isManager?NavigationBar(height:70,backgroundColor:Colors.white,indicatorColor:teal.withOpacity(.13),selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:[for(int i=0;i<5;i++)NavigationDestination(icon:Icon(icons[i]),selectedIcon:Icon(icons[i],color:teal),label:s.t(i))]):NavigationBar(height:70,backgroundColor:Colors.white,selectedIndex:0,destinations:[NavigationDestination(icon:const Icon(Icons.point_of_sale_rounded,color:teal),label:s.t(1))]));
+  });
  }
 }
 class PageHeading extends StatelessWidget {
