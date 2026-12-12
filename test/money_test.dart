@@ -41,7 +41,7 @@ void main() {
 
   group('ExchangeRateSnapshot', () {
     test('converts major units using an integer rate snapshot', () {
-      const rate = ExchangeRateSnapshot(
+      final rate = ExchangeRateSnapshot(
         baseCurrency: 'USD',
         quoteCurrency: 'SDG',
         rateScaled: 600000000000,
@@ -56,7 +56,7 @@ void main() {
     });
 
     test('rounds to the nearest target minor unit', () {
-      const rate = ExchangeRateSnapshot(
+      final rate = ExchangeRateSnapshot(
         baseCurrency: 'USD',
         quoteCurrency: 'EUR',
         rateScaled: 125000000,
@@ -71,7 +71,7 @@ void main() {
     });
 
     test('supports currencies with different minor-unit precision', () {
-      const rate = ExchangeRateSnapshot(
+      final rate = ExchangeRateSnapshot(
         baseCurrency: 'USD',
         quoteCurrency: 'JPY',
         rateScaled: 15000000000,
@@ -88,7 +88,7 @@ void main() {
     });
 
     test('rejects an amount in the wrong base currency', () {
-      const rate = ExchangeRateSnapshot(
+      final rate = ExchangeRateSnapshot(
         baseCurrency: 'USD',
         quoteCurrency: 'SDG',
         rateScaled: 600000000000,
@@ -103,7 +103,7 @@ void main() {
     });
 
     test('preserves negative amounts when rounding', () {
-      const rate = ExchangeRateSnapshot(
+      final rate = ExchangeRateSnapshot(
         baseCurrency: 'USD',
         quoteCurrency: 'EUR',
         rateScaled: 125000000,
