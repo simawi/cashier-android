@@ -80,6 +80,8 @@ jobs:
         run: rm -f test/widget_test.dart
       - name: Analyze Flutter code
         run: flutter analyze --no-fatal-infos
+      - name: Run Flutter tests
+        run: flutter test
       - name: Build APK
         run: flutter build apk --release
       - name: Build Google Play App Bundle
