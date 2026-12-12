@@ -65,7 +65,7 @@ class _CalculatorDialogState extends State<_CalculatorDialog> {
       while (ops.isNotEmpty) { _apply(values, ops.removeLast()); }
       if (values.length != 1 || !values.single.isFinite) throw const FormatException();
       final n = values.single;
-      result = n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsPrecision(10).replaceFirst(RegExp(r'0+
+      result = n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsPrecision(10).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
       expression = result;
       fresh = true;
     } catch (_) {
