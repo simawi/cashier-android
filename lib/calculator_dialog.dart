@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calculator_evaluator.dart';
 
 Future<void> showCalculatorDialog(BuildContext context, String lang) async {
   await showDialog<void>(
@@ -29,15 +30,17 @@ class _CalculatorDialogState extends State<_CalculatorDialog> {
         result = '0';
         fresh = true;
       } else if (key == '⌫') {
-        if (expression.isNotEmpty) expression = expression.substring(0, expression.length - 1);
+        if (expression.isNotEmpty) {
+          expression = expression.substring(0, expression.length - 1);
+        }
         fresh = false;
       } else if (key == '=') {
         _calculate();
       } else {
         if (fresh && '0123456789.'.contains(key)) expression = '';
-        if ('+-×÷'.contains(key) && expression.isEmpty && key != '-') return;
+        if ('+×÷'.contains(key) && expression.isEmpty) return;
         if (key == '.') {
-          final part = expression.split(RegExp(r'[+\-×÷]')).last;
+          final part = expression.split(RegExp(r'[+\-×÷()]')).last;
           if (part.contains('.')) return;
         }
         expression += key;
@@ -48,44 +51,14 @@ class _CalculatorDialogState extends State<_CalculatorDialog> {
 
   void _calculate() {
     try {
-      final tokens = RegExp(r'\d+(?:\.\d+)?|[+\-×÷]').allMatches(expression).map((m) => m.group(0)!).toList();
-      if (tokens.isEmpty || tokens.join() != expression) throw const FormatException();
-      final values = <double>[];
-      final ops = <String>[];
-      for (final token in tokens) {
-        if (double.tryParse(token) != null) {
-          values.add(double.parse(token));
-        } else {
-          while (ops.isNotEmpty && _precedence(ops.last) >= _precedence(token)) {
-            _apply(values, ops.removeLast());
-          }
-          ops.add(token);
-        }
-      }
-      while (ops.isNotEmpty) { _apply(values, ops.removeLast()); }
-      if (values.length != 1 || !values.single.isFinite) throw const FormatException();
-      final n = values.single;
-      result = n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsPrecision(10).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+      final value = CalculatorEvaluator.evaluate(expression);
+      result = CalculatorEvaluator.format(value);
       expression = result;
       fresh = true;
     } catch (_) {
       result = ar ? 'عملية غير صحيحة' : 'Invalid expression';
       fresh = true;
     }
-  }
-
-  int _precedence(String op) => (op == '×' || op == '÷') ? 2 : 1;
-  void _apply(List<double> values, String op) {
-    if (values.length < 2) throw const FormatException();
-    final b = values.removeLast();
-    final a = values.removeLast();
-    values.add(switch (op) {
-      '+' => a + b,
-      '-' => a - b,
-      '×' => a * b,
-      '÷' => b == 0 ? throw const FormatException() : a / b,
-      _ => throw const FormatException(),
-    });
   }
 
   @override
